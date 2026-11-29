@@ -14,7 +14,16 @@ export type VoterListChoice = { voter_list: number | null; radius_km: number };
  * Site admins: the voter list (LEC) an organization depends on, and how far around its city its addresses go
  * (several organizations can share one list, e.g. Berlin and Leipzig on the Berlin consulate's list).
  */
-export default function VoterListPicker({ value, onChange }: { value: VoterListChoice; onChange: (v: VoterListChoice) => void }) {
+export default function VoterListPicker({
+  value,
+  onChange,
+  optional = false,
+}: {
+  value: VoterListChoice;
+  onChange: (v: VoterListChoice) => void;
+  /** "Later" choice: the LEC is attached afterwards, from the organization's settings. */
+  optional?: boolean;
+}) {
   const [lists, setLists] = useState<VoterList[] | null>(null);
   useEffect(() => {
     api<VoterList[]>("/manage/voter-lists/")
@@ -26,20 +35,23 @@ export default function VoterListPicker({ value, onChange }: { value: VoterListC
 
   return (
     <div className="grid grid-cols-[1fr_auto] gap-2">
-      <Field label="LEC" hint={lists?.length === 0 ? "Aucune LEC : crée-la d'abord dans le menu « LEC »." : undefined}>
+      <Field
+        label={optional ? "LEC (facultatif)" : "LEC"}
+        hint={!optional && lists?.length === 0 ? "Aucune LEC : crée-la d'abord dans le menu « LEC »." : undefined}
+      >
         <div className="relative">
           <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />
           <select
-            className={`${inputClass} appearance-none pr-10`}
+            className={`${inputClass} appearance-none pr-10 ${value.voter_list ? "" : "text-zinc-400"}`}
             value={value.voter_list ?? ""}
             onChange={(e) => onChange({ ...value, voter_list: e.target.value ? Number(e.target.value) : null })}
-            required
+            required={!optional}
           >
-            <option value="" disabled>
+            <option value="" disabled={!optional}>
               {lists ? "Choisis la LEC…" : "Chargement…"}
             </option>
             {lists?.map((l) => (
-              <option key={l.id} value={l.id}>
+              <option key={l.id} value={l.id} className="text-zinc-900">
                 {l.name}
               </option>
             ))}

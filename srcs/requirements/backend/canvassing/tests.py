@@ -183,7 +183,7 @@ class PackTests(TestCase):
         catalog = packs.catalog(self.organization)
         self.assertEqual((catalog[0]["key"], catalog[0]["recommended"]), ("kiel_btw25", True))
         self.assertEqual(sum(p["recommended"] for p in catalog), 1)
-        self.assertEqual(len(catalog), 19)
+        self.assertEqual(len(catalog), 22)
         self.assertIsNone(packs.nearest(None, None))
 
     def test_import_api(self):
@@ -768,7 +768,7 @@ class BrevoBackendTests(SimpleTestCase):
 
 class SharedVoterListTests(TestCase):
     """Two organizations on one voter list: shared addresses, each one sees those around its city only;
-    only the site admins manage the lists."""
+    only the site admins manage the lists (an organization's responsable creates and imports their own)."""
 
     def setUp(self):
         from django.contrib.gis.geos import Point
@@ -868,6 +868,49 @@ class SharedVoterListTests(TestCase):
         # A list with addresses cannot be deleted (their visits would go with them).
         self.assertEqual(client.delete(f"/api/manage/voter-lists/{self.voter_list.id}/").status_code, 400)
         self.assertEqual(client.delete(f"/api/manage/voter-lists/{other.id}/").status_code, 400 if other.addresses.exists() else 204)
+
+
+    def test_organization_created_without_lec_gets_it_later(self):
+        from rest_framework.test import APIClient
+
+        from accounts.models import Role, User
+
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        response = client.post(
+            "/api/manage/organizations/",
+            {"name": "GA Köln", "city": "Köln", "city_lat": 50.94, "city_lon": 6.96, "country_code": "DE"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        code = response.json()["code"]
+        self.assertIsNone(response.json()["voter_list"])
+        url = f"/api/manage/organizations/{code}/voter-list/"
+        koeln = Organization.objects.get(code=code)
+        manager = User.objects.create_user(email="koeln@demo.test", organization=koeln, role=Role.MANAGER, is_approved=True)
+
+        # Another organization's responsable: no.
+        client.force_authenticate(self.manager)
+        self.assertEqual(client.put(url, {"create": True}, format="json").status_code, 403)
+
+        # Its responsable creates a new list but cannot take an existing one (they are shared).
+        client.force_authenticate(manager)
+        self.assertEqual(client.put(url, {"voter_list": self.voter_list.id}, format="json").status_code, 403)
+        response = client.put(url, {"create": True, "radius_km": 20}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["voter_list_name"], response.json()["radius_km"]), ("LEC Köln", 20))
+        own = response.json()["voter_list"]
+        # Attached once: it cannot be replaced afterwards.
+        self.assertEqual(client.put(url, {"create": True}, format="json").status_code, 400)
+
+        # They import their own list, not the others'.
+        self.assertEqual(client.get(f"/api/manage/voter-lists/{own}/addresses/").status_code, 200)
+        self.assertEqual(client.get(f"/api/manage/voter-lists/{own}/addresses/import/").status_code, 200)
+        self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
+        # Leipzig's responsable: the Berlin list is shared with Berlin, so only the site admins import it.
+        client.force_authenticate(self.manager)
+        self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
+        self.assertTrue(client.get("/api/manage/organizations/leipzig/").json()["voter_list_shared"])
 
 
 class LeaderboardElectionTests(TestCase):

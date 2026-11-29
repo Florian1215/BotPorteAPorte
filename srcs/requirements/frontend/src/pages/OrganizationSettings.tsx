@@ -1,14 +1,19 @@
-import { ArrowRightLeft, ChevronRight, FileSpreadsheet, ImagePlus, MapPin, Trash2, Users } from "lucide-react";
+import { ArrowRightLeft, ChevronRight, FileSpreadsheet, ImagePlus, Link2, MapPin, Plus, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import type { OrganizationAdmin, User } from "../api/types";
+import AddressImport from "../components/AddressImport";
 import { OrgLogo } from "../components/organization";
+import VoterListPicker, { type VoterListChoice } from "../components/VoterListPicker";
 import { Alert, Button, Card, IconTile, Loading, SectionTitle, Sheet } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 
-/** An organization: link to its members, its logo (changeable). Name, city and LEC are fixed at creation and only shown here. */
+/**
+ * An organization: link to its members, its logo (changeable). Name and city are fixed at creation; the LEC too,
+ * unless the organization was created without one: a site admin then attaches it here (and imports its addresses).
+ */
 export default function OrganizationSettings() {
   const { user, setUser, refresh } = useAuth();
   const params = useParams();
@@ -18,6 +23,7 @@ export default function OrganizationSettings() {
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [lec, setLec] = useState<VoterListChoice>({ voter_list: null, radius_km: 30 });
 
   useEffect(() => {
     if (!code) return;
@@ -30,6 +36,7 @@ export default function OrganizationSettings() {
   if (!code) return <Navigate to="/organizations" replace />;
 
   const isCurrent = user?.organization?.code === code;
+  // The organization's responsable (or a site admin): logo, and its LEC (created and imported here).
   const canEditLogo = Boolean(user?.is_site_admin || (user?.can_manage_organization && isCurrent));
 
   const saveLogo = async (file: File | null) => {
@@ -47,6 +54,24 @@ export default function OrganizationSettings() {
       setOrganization((current) => (current ? { ...current, logo_url: updated.logo_url } : updated));
       setSaved(file ? "Logo mis à jour." : "Logo retiré.");
       if (isCurrent) await refresh(); // header logo
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const attachLec = async (create: boolean) => {
+    setBusy(create ? "lec-create" : "lec");
+    setError(null);
+    setSaved(null);
+    try {
+      const updated = await api<OrganizationAdmin>(`/manage/organizations/${code}/voter-list/`, {
+        method: "PUT",
+        body: create ? { create: true, radius_km: lec.radius_km } : lec,
+      });
+      setOrganization(updated);
+      setSaved(`LEC « ${updated.voter_list_name} » rattachée.`);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -146,6 +171,43 @@ export default function OrganizationSettings() {
               </div>
             </div>
           </Card>
+
+          {canEditLogo && !organization.voter_list && (
+            <>
+              <SectionTitle>{user?.is_site_admin ? "Rattacher une LEC" : "LEC"}</SectionTitle>
+              <Card className="space-y-3 p-3.5">
+                {user?.is_site_admin ? (
+                  <>
+                    <VoterListPicker value={lec} onChange={setLec} />
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button variant="secondary" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
+                        Nouvelle LEC
+                      </Button>
+                      <Button icon={Link2} loading={busy === "lec"} disabled={!lec.voter_list} onClick={() => attachLec(false)}>
+                        Rattacher
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm text-zinc-500">
+                      Crée la LEC de ton organisation, puis importe la liste électorale consulaire.
+                    </p>
+                    <Button className="w-full" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
+                      Créer la LEC
+                    </Button>
+                  </>
+                )}
+              </Card>
+            </>
+          )}
+
+          {canEditLogo && organization.voter_list && (user?.is_site_admin || !organization.voter_list_shared) && (
+            <>
+              <SectionTitle>Importer la LEC</SectionTitle>
+              <AddressImport voterList={organization.voter_list} />
+            </>
+          )}
 
           {user?.is_site_admin && !isCurrent && (
             <Button variant="dark" className="w-full" icon={ArrowRightLeft} onClick={enter} loading={busy === "enter"}>

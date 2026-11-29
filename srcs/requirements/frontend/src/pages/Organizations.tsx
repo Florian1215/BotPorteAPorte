@@ -110,7 +110,6 @@ function CreateOrganization({ onCancel, onCreated }: { onCancel: () => void; onC
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.city) return setError("Choisis la ville de l'organisation dans la liste.");
-    if (!form.voter_list) return setError("Choisis la LEC dont dépend l'organisation.");
     setLoading(true);
     setError(null);
     try {
@@ -135,14 +134,14 @@ function CreateOrganization({ onCancel, onCreated }: { onCancel: () => void; onC
           className={inputClass}
           value={form.name}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
-          placeholder="GA Berlin Nord"
+          placeholder="GA Berlin"
           maxLength={128}
           required
           autoFocus
         />
       </Field>
       <CityPicker value={form} onChange={(city) => setForm({ ...form, ...city })} />
-      <VoterListPicker value={form} onChange={(choice) => setForm({ ...form, ...choice })} />
+      <VoterListPicker optional value={form} onChange={(choice) => setForm({ ...form, ...choice })} />
       <Field label="Logo (facultatif)">
         <div className="flex items-center gap-3">
           <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-zinc-950/[0.08]">

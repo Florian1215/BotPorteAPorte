@@ -23,6 +23,7 @@ export type OrganizationAdmin = Organization & {
   /** Voter list (LEC) the organization depends on (chosen by a site admin), and how far around its city. */
   voter_list: number | null;
   voter_list_name: string | null;
+  voter_list_shared?: boolean;
   radius_km: number;
 };
 

@@ -23,13 +23,23 @@ class OrganizationAdminSerializer(OrganizationSerializer):
     n_pending = serializers.IntegerField(read_only=True, required=False)
     # Voter list (LEC) the organization depends on, and how far around its city: chosen by the site admins only
     # (see `OrganizationAdminDetailView`).
+    # Optional at creation: attached later from the organization's settings (`OrganizationVoterListView`).
     voter_list = serializers.PrimaryKeyRelatedField(queryset=VoterList.objects.all(), allow_null=True, required=False)
     voter_list_name = serializers.CharField(source="voter_list.name", read_only=True, default=None)
     radius_km = serializers.IntegerField(min_value=1, max_value=500, required=False)
+    # Other organizations depend on the same LEC: only site admins import it then.
+    voter_list_shared = serializers.SerializerMethodField()
 
     class Meta(OrganizationSerializer.Meta):
-        fields = OrganizationSerializer.Meta.fields + ["n_members", "n_pending", "voter_list", "voter_list_name", "radius_km"]
+        fields = OrganizationSerializer.Meta.fields + [
+            "n_members", "n_pending", "voter_list", "voter_list_name", "radius_km", "voter_list_shared"
+        ]
         read_only_fields = ["code"]
+
+    def get_voter_list_shared(self, organization) -> bool:
+        if organization.voter_list_id is None:
+            return False
+        return Organization.objects.filter(voter_list_id=organization.voter_list_id).exclude(pk=organization.pk).exists()
 
     def create(self, validated_data):
         base = slugify(validated_data["name"])[:56] or "organisation"
@@ -52,8 +62,6 @@ class OrganizationAdminSerializer(OrganizationSerializer):
                 raise serializers.ValidationError({"city": "Choisis la ville dans la liste des résultats."})
         if self.instance is None and not attrs.get("city"):
             raise serializers.ValidationError({"city": "Choisis la ville de l'organisation."})
-        if self.instance is None and not attrs.get("voter_list"):
-            raise serializers.ValidationError({"voter_list": "Choisis la LEC dont dépend l'organisation."})
         return attrs
 
 

@@ -387,8 +387,6 @@ function OverviewSheet({
         </Button>
       </div>
 
-
-      <SectionTitle>{`${best.length} meilleurs scores`}</SectionTitle>
       {/* Three rows high, scroll for the others. */}
       <div className="-mx-1 max-h-[13.25rem] space-y-2 overflow-y-auto overscroll-contain px-1 py-px">
         {best.map((d) => (

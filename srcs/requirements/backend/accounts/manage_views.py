@@ -272,6 +272,58 @@ class OrganizationLogoUpdateView(APIView):
         return Response(OrganizationAdminSerializer(organization).data)
 
 
+class OrganizationVoterListView(APIView):
+    """Attach a LEC to an organization created without one: a new empty list named after its city (its
+    responsable or a site admin), or an existing list (site admins only: lists are shared between organizations).
+    Once attached, it stays: the visits depend on it."""
+
+    def put(self, request, code):
+        organization = managed_organization(request, code)
+        create = bool(request.data.get("create"))
+        if not create and not request.user.is_site_admin:
+            raise PermissionDenied("Seul·es les administrateur·rices du site rattachent une LEC existante.")
+        if organization.voter_list_id is not None:
+            raise ValidationError({"voter_list": "Cette organisation a déjà une LEC."})
+        radius = request.data.get("radius_km", organization.radius_km)
+        try:
+            radius = int(radius)
+        except (TypeError, ValueError):
+            radius = 0
+        if not 1 <= radius <= 500:
+            raise ValidationError({"radius_km": "Rayon entre 1 et 500 km."})
+        if create:
+            base = f"LEC {organization.city or organization.name}"
+            name, n = base, 2
+            while VoterList.objects.filter(name=name).exists():
+                name, n = f"{base} {n}", n + 1
+            voter_list = VoterList.objects.create(name=name, country_code=organization.country_code)
+        else:
+            voter_list = VoterList.objects.filter(pk=request.data.get("voter_list") or 0).first()
+            if voter_list is None:
+                raise ValidationError({"voter_list": "Choisis la LEC dont dépend l'organisation."})
+        organization.voter_list, organization.radius_km = voter_list, radius
+        organization.save(update_fields=["voter_list", "radius_km"])
+        if not create and Address.objects.filter(voter_list=voter_list).exists():
+            from canvassing.services import scoring  # the zones' density and ages count the voters of the list
+
+            scoring.rescore_organization(organization)
+        return Response(OrganizationAdminSerializer(with_counts(Organization.objects.filter(pk=organization.pk)).get()).data)
+
+
+def importable_voter_list(request, pk: int) -> VoterList:
+    """The LEC `pk`, if the user may import it: site admins any list; an organization's responsable only the list
+    of their organization, and only when no other organization depends on it (an import replaces the addresses)."""
+    voter_list = get_object_or_404(VoterList, pk=pk)
+    user = request.user
+    if user.is_site_admin:
+        return voter_list
+    if not (user.can_manage_organization and voter_list.organizations.filter(pk=user.organization_id).exists()):
+        raise PermissionDenied("Tu ne peux importer que la LEC de ton organisation.")
+    if voter_list.organizations.exclude(pk=user.organization_id).exists():
+        raise PermissionDenied("Cette LEC est partagée avec d'autres organisations : seul·es les administrateur·rices du site l'importent.")
+    return voter_list
+
+
 # --------------------------------------------------------------------------- voter lists (LEC, site admins)
 
 
@@ -353,10 +405,8 @@ def last_address_import(voter_list) -> AddressImport | None:
 
 
 class VoterListAddressesView(APIView):
-    permission_classes = [IsSiteAdmin]
-
     def get(self, request, pk):
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        voter_list = importable_voter_list(request, pk)
         counts = Address.all_objects.filter(voter_list=voter_list).aggregate(
             active=Count("id", filter=Q(disabled_at__isnull=True)),
             disabled=Count("id", filter=Q(disabled_at__isnull=False)),
@@ -371,14 +421,13 @@ class VoterListImportView(APIView):
     (the addresses have to be geocoded). GET: the last import, polled while it runs.
     """
 
-    permission_classes = [IsSiteAdmin]
     parser_classes = [MultiPartParser]
 
     def get(self, request, pk):
-        return Response(address_import_to_dict(last_address_import(get_object_or_404(VoterList, pk=pk))))
+        return Response(address_import_to_dict(last_address_import(importable_voter_list(request, pk))))
 
     def post(self, request, pk):
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        voter_list = importable_voter_list(request, pk)
         upload = request.FILES.get("file")
         if upload is None:
             raise ValidationError({"file": "Choisis la liste électorale (.xls ou .xlsx)."})

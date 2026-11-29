@@ -554,6 +554,36 @@ def freiburg_zones():
     return zones_by(features, lambda f: key(f["wbz"]), lambda f: f"Bureau {str(f['wbz'])[:3]}-{str(f['wbz'])[3:]}")
 
 
+# ---- Düsseldorf: 306/306 (the city publishes the Bundestag 2025 districts as such)
+DUESSELDORF_GEOJSON = "https://opendata.duesseldorf.de/sites/default/files/Btw_Wahlbezirke_2025_WGS84_EPSG4326.geojson"
+
+
+def duesseldorf_zones():
+    features = _layer(DUESSELDORF_GEOJSON, "dus.geojson")
+    return zones_by(features, lambda f: key(f["Stimm-/ Wahlbezirk"]), lambda f: f"Bureau {f['Stimm-/ Wahlbezirk']}")
+
+
+# ---- Köln: 503/503 (the 2024 districts, used for the 2025 Bundestag; the current file is the 2025 local-election one)
+KOELN_ZIP = "https://www.offenedaten-koeln.de/sites/default/files/distribution/Stimmbezirk_2024.zip"
+
+
+def koeln_zones():
+    features = _layer(KOELN_ZIP, "koeln.zip", "/vsizip/{dir}/koeln.zip/Stimmbezirk.shp")
+    return zones_by(features, lambda f: key(f["nummer"]), lambda f: f"{f['stteil']} – {f['nummer']}")
+
+
+# ---- Bielefeld: 184/184 (shapefile without projection file: ETRS89 / UTM 32N)
+BIELEFELD_SHP = (
+    "https://www.bielefeld01.de/md/WFS/wahlen/02?SERVICE=WFS&VERSION=1.1.0&REQUEST=GetFeature"
+    "&TYPENAME=stimmbezirke_pl&SRSNAME=EPSG:25832&OUTPUTFORMAT=application/shapefile"
+)
+
+
+def bielefeld_zones():
+    features = _layer(BIELEFELD_SHP, "bi.zip", "/vsizip/{dir}/bi.zip/stimmbezirke_pl.shp", srid=25832)
+    return zones_by(features, lambda f: key(f["object_id"]), lambda f: f"Stimmbezirk {f['object_id']}")
+
+
 # ---- Karlsruhe: no map of the 2025 districts → its 27 Stadtteile (from the 2021 district map, whose numbers
 # begin with the Stadtteil: "1021" = Stadtteil 10, district 21; 2025: "010-21").
 KARLSRUHE_GEOJSON = (
@@ -841,6 +871,16 @@ PACKS: dict[str, Pack] = {
              "363 bureaux de vote (vote à l'urne).",
              (BTW25_SOURCE, "Stadt Nürnberg – Amt für Stadtforschung und Statistik"),
              _german("Nürnberg", "wbz", nuernberg_zones)),
+        Pack("duesseldorf_btw25", "Düsseldorf", "DE", 51.2277, 6.7735, "Bundestag 2025", GERMAN,
+             "306 bureaux de vote (vote à l'urne).",
+             (BTW25_SOURCE, "Landeshauptstadt Düsseldorf – Open Data"),
+             _german("Düsseldorf, Stadt", "wbz", duesseldorf_zones)),
+        Pack("koeln_btw25", "Cologne", "DE", 50.9375, 6.9603, "Bundestag 2025", GERMAN,
+             "503 bureaux de vote (vote à l'urne).",
+             (BTW25_SOURCE, "Stadt Köln – Offene Daten Köln"), _german("Köln, Stadt", "wbz", koeln_zones)),
+        Pack("bielefeld_btw25", "Bielefeld", "DE", 52.0302, 8.5325, "Bundestag 2025", GERMAN,
+             "184 bureaux de vote (vote à l'urne).",
+             (BTW25_SOURCE, "Stadt Bielefeld – Open Data"), _german("Bielefeld, Stadt", "wbz", bielefeld_zones)),
         Pack("linz_nr2024", "Linz", "AT", 48.3069, 14.2858, "Nationalrat 2024", GERMAN,
              "215 bureaux (Wahlsprengel), KPÖ en parti de référence.",
              ("Stadt Linz – Open Data",), build_linz),

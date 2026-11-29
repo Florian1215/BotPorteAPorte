@@ -2,7 +2,7 @@ import { ArrowLeft, Mail, MailCheck, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { errorMessage } from "../api/client";
-import { OrganizationSelect, useOrganizations } from "../components/organization";
+import { OrganizationSelect, useNearestOrganization, useOrganizations } from "../components/organization";
 import { Alert, Button, Field, inputClass, Loading } from "../components/ui";
 import { lastEmail, lastOrganization, useAuth } from "../context/AuthContext";
 import AuthShell from "./AuthShell";
@@ -24,6 +24,17 @@ export default function Login() {
   const known = organizations?.some((o) => o.code === organization) ?? true;
   const current = known ? organization : "";
   const selected = organizations?.find((o) => o.code === current) ?? null;
+
+  // No remembered organization: preselect the one closest to where the person is (until they pick one).
+  const [picked, setPicked] = useState(false);
+  const nearest = useNearestOrganization(organizations, !picked && current === "");
+  useEffect(() => {
+    if (nearest && !picked) setOrganization(nearest);
+  }, [nearest, picked]);
+  const chooseOrganization = (code: string) => {
+    setPicked(true);
+    setOrganization(code);
+  };
 
   useEffect(() => {
     if (sentTo) codeInput.current?.focus();
@@ -125,7 +136,7 @@ export default function Login() {
         >
           {error && <Alert>{error}</Alert>}
           {organizations.length > 0 ? (
-            <OrganizationSelect organizations={organizations} value={current} onChange={setOrganization} />
+            <OrganizationSelect organizations={organizations} value={current} onChange={chooseOrganization} />
           ) : (
             <Alert kind="info">Aucune organisation n'existe encore : seul·e l'administrateur·rice du site peut se connecter pour en créer une.</Alert>
           )}

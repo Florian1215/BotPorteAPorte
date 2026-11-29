@@ -29,6 +29,47 @@ export function useOrganizations(): Organization[] | null {
   return organizations;
 }
 
+/** Distance in km between two points (haversine). */
+function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const rad = Math.PI / 180;
+  const a =
+    Math.sin(((lat2 - lat1) * rad) / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lon2 - lon1) * rad) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * The organization whose city is closest to the browser's position (asked once, coarse), or `null` while unknown,
+ * refused or when `enabled` is false. The position never leaves the browser.
+ */
+export function useNearestOrganization(organizations: Organization[] | null, enabled: boolean): string | null {
+  const [position, setPosition] = useState<{ lat: number; lon: number } | null>(null);
+  const located = organizations?.some((o) => o.city_lat !== null && o.city_lon !== null) ?? false;
+
+  useEffect(() => {
+    if (!enabled || !located || !("geolocation" in navigator)) return;
+    let cancelled = false;
+    navigator.geolocation.getCurrentPosition(
+      (p) => !cancelled && setPosition({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => undefined, // refused or unavailable: nothing preselected
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 60 * 60 * 1000 },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, located]);
+
+  if (!position || !organizations) return null;
+  let best: string | null = null;
+  let bestKm = Infinity;
+  for (const o of organizations) {
+    if (o.city_lat === null || o.city_lon === null) continue;
+    const km = distanceKm(position.lat, position.lon, o.city_lat, o.city_lon);
+    if (km < bestKm) [best, bestKm] = [o.code, km];
+  }
+  return best;
+}
+
 export function OrganizationSelect({
   organizations,
   value,

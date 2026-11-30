@@ -9,6 +9,7 @@ import { OrgLogo } from "../components/organization";
 import VoterListPicker, { type VoterListChoice } from "../components/VoterListPicker";
 import { Alert, Button, Card, IconTile, Loading, SectionTitle, Sheet } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import { lecDate } from "../lib/format";
 
 /**
  * An organization: link to its members, its logo (changeable). Name and city are fixed at creation; the LEC too,
@@ -162,7 +163,15 @@ export default function OrganizationSettings() {
             <div className="flex items-center gap-3 p-3.5">
               <IconTile icon={FileSpreadsheet} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold tracking-tight">{organization.voter_list_name ?? "Aucune LEC"}</p>
+                <p className="truncate">
+                  <span className="font-semibold tracking-tight">{organization.voter_list_name ?? "Aucune LEC"}</span>
+                  {organization.voter_list_name && (
+                    <span className="text-sm text-zinc-500" title={organization.voter_list_filename || undefined}>
+                      {" "}
+                      – {organization.voter_list_date ? lecDate(organization.voter_list_date) : "jamais importée"}
+                    </span>
+                  )}
+                </p>
                 <p className="text-sm text-zinc-500">
                   {organization.voter_list_name
                     ? `Adresses à moins de ${organization.radius_km} km de ${organization.city || "la ville"}`

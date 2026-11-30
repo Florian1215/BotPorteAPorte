@@ -23,6 +23,9 @@ export type OrganizationAdmin = Organization & {
   /** Voter list (LEC) the organization depends on (chosen by a site admin), and how far around its city. */
   voter_list: number | null;
   voter_list_name: string | null;
+  /** Date of that LEC (from the consulate's file name, else its last import) and the imported file. */
+  voter_list_date?: string | null;
+  voter_list_filename?: string | null;
   voter_list_shared?: boolean;
   radius_km: number;
 };
@@ -33,6 +36,12 @@ export type VoterList = {
   name: string;
   country_code: string;
   created_at: string;
+  /** Last successful import of its addresses (null: never imported). */
+  imported_at: string | null;
+  /** File of that import, e.g. "LEC-communiquee-BERLIN-20260508-1347.xls" ("" for older lists). */
+  imported_filename: string;
+  /** Month of the list (YYYY-MM-01): from the file name, else the import day; editable (null: never imported). */
+  list_date: string | null;
   n_active: number;
   n_disabled: number;
   organizations: { code: string; name: string; city: string }[];

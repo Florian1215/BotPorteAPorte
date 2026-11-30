@@ -26,13 +26,18 @@ class OrganizationAdminSerializer(OrganizationSerializer):
     # Optional at creation: attached later from the organization's settings (`OrganizationVoterListView`).
     voter_list = serializers.PrimaryKeyRelatedField(queryset=VoterList.objects.all(), allow_null=True, required=False)
     voter_list_name = serializers.CharField(source="voter_list.name", read_only=True, default=None)
+    # Date (from the consulate's file name, else the import day) and file of the LEC the bot uses.
+    voter_list_date = serializers.DateField(source="voter_list.list_date", read_only=True, default=None)
+    voter_list_filename = serializers.CharField(source="voter_list.imported_filename", read_only=True, default=None)
     radius_km = serializers.IntegerField(min_value=1, max_value=500, required=False)
     # Other organizations depend on the same LEC: only site admins import it then.
     voter_list_shared = serializers.SerializerMethodField()
 
     class Meta(OrganizationSerializer.Meta):
         fields = OrganizationSerializer.Meta.fields + [
-            "n_members", "n_pending", "voter_list", "voter_list_name", "radius_km", "voter_list_shared"
+            "n_members", "n_pending", "voter_list", "voter_list_name", "voter_list_date", "voter_list_filename",
+            "radius_km",
+            "voter_list_shared",
         ]
         read_only_fields = ["code"]
 
@@ -74,11 +79,15 @@ class VoterListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = VoterList
-        fields = ["id", "name", "country_code", "created_at", "n_active", "n_disabled", "organizations"]
-        read_only_fields = ["id", "created_at"]
+        fields = ["id", "name", "country_code", "created_at", "imported_at", "imported_filename", "list_date",
+            "n_active", "n_disabled", "organizations"]
+        read_only_fields = ["id", "created_at", "imported_at", "imported_filename"]
 
     def get_organizations(self, voter_list) -> list[dict]:
         return [{"code": o.code, "name": o.name, "city": o.city} for o in voter_list.organizations.all()]
+
+    def validate_list_date(self, value):
+        return value.replace(day=1) if value else value  # month and year only
 
     def validate_name(self, value: str) -> str:
         value = value.strip()

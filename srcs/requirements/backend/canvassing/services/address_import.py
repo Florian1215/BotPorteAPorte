@@ -31,7 +31,7 @@ from django.contrib.gis.geos import Point
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from accounts.models import VoterList
+from accounts.models import VoterList, lec_month
 from canvassing.addressutils import AddressNotGeolocated, sanitize_address
 from canvassing.models import Address, AddressImport, GeocodeCache, Status, address_key
 from canvassing.services import geocoding, scoring
@@ -373,7 +373,7 @@ UPDATED_FIELDS = [
 
 
 @transaction.atomic
-def commit(voter_list: VoterList, plan: Plan) -> ImportReport:
+def commit(voter_list: VoterList, plan: Plan, filename: str = "") -> ImportReport:
     to_create = []
     for e in plan.create:
         to_create.append(
@@ -415,6 +415,10 @@ def commit(voter_list: VoterList, plan: Plan) -> ImportReport:
     # Release reservations so that a re-enabled address does not come back stuck "in progress".
     disabled.filter(status=Status.PLANNED).update(status=Status.TO_VISIT, visit_planned_at=None, visit_planned_by=None)
     disabled.update(disabled_at=timezone.now())
+    voter_list.imported_at = timezone.now()
+    voter_list.imported_filename = filename[:255]
+    voter_list.list_date = lec_month(voter_list.imported_filename, voter_list.imported_at)
+    voter_list.save(update_fields=["imported_at", "imported_filename", "list_date"])
     # The zones' density and ages count the French voters of the list: they changed with it.
     for organization in voter_list.organizations.all():
         scoring.rescore_organization(organization)
@@ -426,7 +430,7 @@ def run_import(voter_list: VoterList, data: bytes, filename: str, progress=None)
     entries, report = read_file(data, filename, voter_list.country_code)
     plan = plan_import(voter_list, entries, report)
     geocode_plan(plan, voter_list.country_code, progress)
-    return commit(voter_list, plan)
+    return commit(voter_list, plan, filename)
 
 
 def start_import(voter_list: VoterList, user, data: bytes, filename: str) -> AddressImport:
@@ -450,7 +454,7 @@ def _run(job_id: int, entries: list[Entry], report: ImportReport) -> None:
         plan = plan_import(voter_list, entries, report)
         AddressImport.objects.filter(pk=job_id).update(geocode_total=plan.report.to_geocode)
         geocode_plan(plan, voter_list.country_code, progress)
-        job.report = commit(voter_list, plan).as_dict()
+        job.report = commit(voter_list, plan, job.filename).as_dict()
         job.status = AddressImport.ImportStatus.DONE
     except geocoding.GeocodingUnavailable as exc:
         job.status, job.message = AddressImport.ImportStatus.FAILED, f"Géocodage impossible ({exc}). Réessaie plus tard."

@@ -9,6 +9,7 @@ import VoterListPicker, { type VoterListChoice } from "../components/VoterListPi
 import { OrgLogo } from "../components/organization";
 import { Alert, Button, EmptyState, Field, inputClass, Loading, Sheet } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import { lecDate } from "../lib/format";
 
 /** Site admin: every organization, and creation of new ones. */
 export default function Organizations() {
@@ -66,7 +67,9 @@ export default function Organizations() {
             </p>
             <p className="text-sm text-zinc-500">
               {o.city ? `${o.city} · ` : ""}
-              {o.voter_list_name ? `${o.voter_list_name} · ` : ""}
+              {o.voter_list_name
+                ? `${o.voter_list_name}${o.voter_list_date ? ` de ${lecDate(o.voter_list_date)}` : " (jamais importée)"} · `
+                : ""}
               {o.n_members ?? 0} membre{(o.n_members ?? 0) > 1 ? "s" : ""}
               {o.n_pending ? <span className="font-semibold text-amber-700"> · {o.n_pending} à valider</span> : null}
             </p>

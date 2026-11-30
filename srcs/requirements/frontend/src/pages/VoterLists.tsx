@@ -6,6 +6,7 @@ import { api, errorMessage } from "../api/client";
 import type { VoterList } from "../api/types";
 import AddressImport from "../components/AddressImport";
 import { Alert, Button, Card, EmptyState, Field, IconTile, inputClass, Loading, SectionTitle, Sheet } from "../components/ui";
+import { importDate, lecDate } from "../lib/format";
 
 const fr = (n: number) => n.toLocaleString("fr");
 
@@ -55,6 +56,7 @@ export default function VoterLists() {
             <p className="truncate font-semibold tracking-tight">{l.name}</p>
             <p className="truncate text-sm text-zinc-500">
               {fr(l.n_active)} adresse{l.n_active > 1 ? "s" : ""} ·{" "}
+              {l.list_date ? lecDate(l.list_date) : "jamais importée"} ·{" "}
               {l.organizations.length === 0 ? "aucune organisation" : l.organizations.map((o) => o.name).join(", ")}
             </p>
           </div>
@@ -170,7 +172,11 @@ export function VoterListDetail() {
   };
 
   return (
-    <Sheet title={list?.name ?? "LEC"} locate={false}>
+    <Sheet
+      title={list ? (list.list_date ? `${list.name} - ${lecDate(list.list_date)}` : list.name) : "LEC"}
+      subtitle={list && (list.imported_at ? `Importée le ${importDate(list.imported_at)}` : "Jamais importée")}
+      locate={false}
+    >
       {error && <Alert>{error}</Alert>}
       {saved && <Alert kind="success">{saved}</Alert>}
       {!list && !error && <Loading />}

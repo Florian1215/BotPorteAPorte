@@ -5,7 +5,7 @@ from .models import LoginCode, Organization, User, VoterList
 
 @admin.register(VoterList)
 class VoterListAdmin(admin.ModelAdmin):
-    list_display = ["name", "country_code", "created_at"]
+    list_display = ["name", "country_code", "list_date", "imported_filename", "imported_at", "created_at"]
     search_fields = ["name"]
 
 

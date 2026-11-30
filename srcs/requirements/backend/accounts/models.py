@@ -1,12 +1,33 @@
 import hmac
+import re
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
+
+
+# Consulate file name, e.g. "LEC-communiquee-BERLIN-20260508-1347.xls": the list's date is 2026-05-08.
+LEC_FILENAME_DATE = re.compile(r"-(\d{4})(\d{2})(\d{2})-\d{4}(?:\.\w+)?$")
+
+
+def lec_month(filename: str, imported_at) -> date | None:
+    """Month of a list (stored as its 1st day): from the consulate's file name, else the import day."""
+    match = LEC_FILENAME_DATE.search(filename or "")
+    if match:
+        year, month, day = map(int, match.groups())
+        try:
+            date(year, month, day)
+            return date(year, month, 1)
+        except ValueError:
+            pass
+    if imported_at is None:
+        return None
+    day = timezone.localdate(imported_at)
+    return day.replace(day=1)
 
 
 class VoterList(models.Model):
@@ -22,6 +43,13 @@ class VoterList(models.Model):
         "pays", max_length=2, default="DE", help_text="Code pays ISO 3166-1 alpha-2 des adresses, pour le géocodage."
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Last successful import of its addresses: how recent the list canvassed by the bot is.
+    imported_at = models.DateTimeField("dernier import", null=True, blank=True)
+    # File of that import (the consulate names it with the list's date, see `list_date`).
+    imported_filename = models.CharField("fichier importé", max_length=255, blank=True, default="")
+    # Month and year of the list (1st day of the month): set at each import from the file name, else the import
+    # day (`lec_month`); a site admin can correct it.
+    list_date = models.DateField("mois de la LEC", null=True, blank=True)
 
     class Meta:
         ordering = ["name"]

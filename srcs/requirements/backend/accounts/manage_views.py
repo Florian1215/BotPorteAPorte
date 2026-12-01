@@ -273,15 +273,13 @@ class OrganizationLogoUpdateView(APIView):
 
 
 class OrganizationVoterListView(APIView):
-    """Attach a LEC to an organization created without one: a new empty list named after its city (its
-    responsable or a site admin), or an existing list (site admins only: lists are shared between organizations).
-    Once attached, it stays: the visits depend on it."""
+    """Attach a LEC to an organization created without one (its responsable or a site admin): an existing list
+    (shared with the organizations already on it; then only the site admins import it), or a new empty list
+    named after its city. Once attached, it stays: the visits depend on it."""
 
     def put(self, request, code):
         organization = managed_organization(request, code)
         create = bool(request.data.get("create"))
-        if not create and not request.user.is_site_admin:
-            raise PermissionDenied("Seul·es les administrateur·rices du site rattachent une LEC existante.")
         if organization.voter_list_id is not None:
             raise ValidationError({"voter_list": "Cette organisation a déjà une LEC."})
         radius = request.data.get("radius_km", organization.radius_km)
@@ -339,6 +337,21 @@ def voter_lists_with_counts():
         .prefetch_related("organizations")
         .order_by("name")
     )
+
+
+class VoterListChoicesView(APIView):
+    """The LECs to pick from when attaching one to an organization: site admins and GA responsables."""
+
+    def get(self, request):
+        user = request.user
+        if not (user.is_site_admin or user.can_manage_organization):
+            raise PermissionDenied("Réservé aux responsables d'organisation.")
+        return Response(
+            [
+                {"id": v.id, "name": v.name, "list_date": v.list_date}
+                for v in VoterList.objects.order_by("name").only("id", "name", "list_date")
+            ]
+        )
 
 
 class VoterListListView(APIView):

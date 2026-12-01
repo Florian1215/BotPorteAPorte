@@ -30,6 +30,9 @@ export type OrganizationAdmin = Organization & {
   radius_km: number;
 };
 
+/** A LEC to pick when attaching one to an organization (site admins and GA responsables). */
+export type VoterListChoiceItem = { id: number; name: string; list_date: string | null };
+
 /** A consular voter list (LEC), shared by the organizations depending on it; managed by the site admins. */
 export type VoterList = {
   id: number;

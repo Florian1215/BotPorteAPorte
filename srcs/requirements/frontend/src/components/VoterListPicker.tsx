@@ -2,7 +2,8 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api } from "../api/client";
-import type { VoterList } from "../api/types";
+import type { VoterListChoiceItem } from "../api/types";
+import { lecDate } from "../lib/format";
 import { Field, inputClass } from "./ui";
 
 /** Radius proposed around the organization's city (km). */
@@ -11,7 +12,7 @@ const RADII_KM = [10, 20, 30, 50, 100, 200];
 export type VoterListChoice = { voter_list: number | null; radius_km: number };
 
 /**
- * Site admins: the voter list (LEC) an organization depends on, and how far around its city its addresses go
+ * Site admins and GA responsables: the voter list (LEC) an organization depends on, and how far around its city its addresses go
  * (several organizations can share one list, e.g. Berlin and Leipzig on the Berlin consulate's list).
  */
 export default function VoterListPicker({
@@ -24,9 +25,9 @@ export default function VoterListPicker({
   /** "Later" choice: the LEC is attached afterwards, from the organization's settings. */
   optional?: boolean;
 }) {
-  const [lists, setLists] = useState<VoterList[] | null>(null);
+  const [lists, setLists] = useState<VoterListChoiceItem[] | null>(null);
   useEffect(() => {
-    api<VoterList[]>("/manage/voter-lists/")
+    api<VoterListChoiceItem[]>("/manage/voter-lists/choices/")
       .then(setLists)
       .catch(() => setLists([]));
   }, []);
@@ -37,7 +38,7 @@ export default function VoterListPicker({
     <div className="grid grid-cols-[1fr_auto] gap-2">
       <Field
         label={optional ? "LEC (facultatif)" : "LEC"}
-        hint={!optional && lists?.length === 0 ? "Aucune LEC : crée-la d'abord dans le menu « LEC »." : undefined}
+        hint={!optional && lists?.length === 0 ? "Aucune LEC existante : crée-en une nouvelle." : undefined}
       >
         <div className="relative">
           <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />
@@ -52,7 +53,7 @@ export default function VoterListPicker({
             </option>
             {lists?.map((l) => (
               <option key={l.id} value={l.id} className="text-zinc-900">
-                {l.name}
+                {l.list_date ? `${l.name} - ${lecDate(l.list_date)}` : l.name}
               </option>
             ))}
           </select>

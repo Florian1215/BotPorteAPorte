@@ -893,9 +893,8 @@ class SharedVoterListTests(TestCase):
         client.force_authenticate(self.manager)
         self.assertEqual(client.put(url, {"create": True}, format="json").status_code, 403)
 
-        # Its responsable creates a new list but cannot take an existing one (they are shared).
+        # Its responsable creates a new list.
         client.force_authenticate(manager)
-        self.assertEqual(client.put(url, {"voter_list": self.voter_list.id}, format="json").status_code, 403)
         response = client.put(url, {"create": True, "radius_km": 20}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual((response.json()["voter_list_name"], response.json()["radius_km"]), ("LEC Köln", 20))
@@ -911,6 +910,33 @@ class SharedVoterListTests(TestCase):
         client.force_authenticate(self.manager)
         self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
         self.assertTrue(client.get("/api/manage/organizations/leipzig/").json()["voter_list_shared"])
+
+    def test_responsable_attaches_an_existing_lec(self):
+        from rest_framework.test import APIClient
+
+        from accounts.models import Role, User
+
+        bonn = Organization.objects.create(code="bonn", name="GA Bonn", city="Bonn", city_lat=50.73, city_lon=7.1)
+        manager = User.objects.create_user(email="bonn@demo.test", organization=bonn, role=Role.MANAGER, is_approved=True)
+        member = User.objects.create_user(email="bonn2@demo.test", organization=bonn, is_approved=True)
+        client = APIClient()
+
+        client.force_authenticate(member)
+        self.assertEqual(client.get("/api/manage/voter-lists/choices/").status_code, 403)
+        self.assertEqual(client.put("/api/manage/organizations/bonn/voter-list/", {"voter_list": self.voter_list.id}, format="json").status_code, 403)
+
+        client.force_authenticate(manager)
+        choices = client.get("/api/manage/voter-lists/choices/")
+        self.assertEqual(choices.status_code, 200)
+        self.assertIn(self.voter_list.id, [c["id"] for c in choices.json()])
+        response = client.put(
+            "/api/manage/organizations/bonn/voter-list/", {"voter_list": self.voter_list.id, "radius_km": 50}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((response.json()["voter_list"], response.json()["radius_km"]), (self.voter_list.id, 50))
+        # Shared with other organizations: only the site admins import it.
+        self.assertTrue(response.json()["voter_list_shared"])
+        self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
 
 
 class LeaderboardElectionTests(TestCase):

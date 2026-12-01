@@ -183,30 +183,21 @@ export default function OrganizationSettings() {
 
           {canEditLogo && !organization.voter_list && (
             <>
-              <SectionTitle>{user?.is_site_admin ? "Rattacher une LEC" : "LEC"}</SectionTitle>
+              <SectionTitle>Rattacher une LEC</SectionTitle>
               <Card className="space-y-3 p-3.5">
-                {user?.is_site_admin ? (
-                  <>
-                    <VoterListPicker value={lec} onChange={setLec} />
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button variant="secondary" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
-                        Nouvelle LEC
-                      </Button>
-                      <Button icon={Link2} loading={busy === "lec"} disabled={!lec.voter_list} onClick={() => attachLec(false)}>
-                        Rattacher
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-sm text-zinc-500">
-                      Crée la LEC de ton organisation, puis importe la liste électorale consulaire.
-                    </p>
-                    <Button className="w-full" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
-                      Créer la LEC
-                    </Button>
-                  </>
-                )}
+                <p className="text-sm text-zinc-500">
+                  Choisis la LEC existante dont dépend ton organisation. Si elle n'existe pas encore, crée-la puis
+                  importe la liste électorale consulaire.
+                </p>
+                <VoterListPicker value={lec} onChange={setLec} />
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="secondary" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
+                    Nouvelle LEC
+                  </Button>
+                  <Button icon={Link2} loading={busy === "lec"} disabled={!lec.voter_list} onClick={() => attachLec(false)}>
+                    Rattacher
+                  </Button>
+                </div>
               </Card>
             </>
           )}

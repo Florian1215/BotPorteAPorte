@@ -12,6 +12,7 @@ urlpatterns = [
     path("organizations/<slug:code>/voter-list/", views.OrganizationVoterListView.as_view()),
     path("organizations/<slug:code>/enter/", views.EnterOrganizationView.as_view()),
     path("voter-lists/", views.VoterListListView.as_view()),
+    path("voter-lists/choices/", views.VoterListChoicesView.as_view()),
     path("voter-lists/<int:pk>/", views.VoterListDetailView.as_view()),
     path("voter-lists/<int:pk>/addresses/", views.VoterListAddressesView.as_view()),
     path("voter-lists/<int:pk>/addresses/import/", views.VoterListImportView.as_view()),

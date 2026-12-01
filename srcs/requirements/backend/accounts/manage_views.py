@@ -282,12 +282,14 @@ class OrganizationLogoUpdateView(APIView):
 class OrganizationVoterListView(APIView):
     """Attach a LEC to an organization created without one (its responsable or a site admin): an existing list
     (shared with the organizations already on it; then only the site admins import it), or a new empty list
-    named after its city. Once attached, it stays: the visits depend on it."""
+    named after its city. Once attached, only a site admin can replace it: the organization's open tours (on
+    the former list's addresses) are closed; past visits stay on the former list."""
 
     def put(self, request, code):
         organization = managed_organization(request, code)
         create = bool(request.data.get("create"))
-        if organization.voter_list_id is not None:
+        replacing = organization.voter_list_id is not None
+        if replacing and not request.user.is_site_admin:
             raise ValidationError({"voter_list": "Cette organisation a déjà une LEC."})
         radius = request.data.get("radius_km", organization.radius_km)
         try:
@@ -306,9 +308,16 @@ class OrganizationVoterListView(APIView):
             voter_list = VoterList.objects.filter(pk=request.data.get("voter_list") or 0).first()
             if voter_list is None:
                 raise ValidationError({"voter_list": "Choisis la LEC dont dépend l'organisation."})
-        organization.voter_list, organization.radius_km = voter_list, radius
-        organization.save(update_fields=["voter_list", "radius_km"])
-        if not create and Address.objects.filter(voter_list=voter_list).exists():
+        if replacing and voter_list.id == organization.voter_list_id and radius == organization.radius_km:
+            raise ValidationError({"voter_list": "C'est déjà la LEC de cette organisation."})
+        with transaction.atomic():
+            if replacing:
+                from canvassing.services.tours import close_open_tours  # their stops are addresses of the former list
+
+                close_open_tours(organization)
+            organization.voter_list, organization.radius_km = voter_list, radius
+            organization.save(update_fields=["voter_list", "radius_km"])
+        if replacing or (not create and Address.objects.filter(voter_list=voter_list).exists()):
             from canvassing.services import scoring  # the zones' density and ages count the voters of the list
 
             scoring.rescore_organization(organization)

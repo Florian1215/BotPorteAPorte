@@ -25,6 +25,8 @@ export default function OrganizationSettings() {
   const [busy, setBusy] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [lec, setLec] = useState<VoterListChoice>({ voter_list: null, radius_km: 30 });
+  // Site admins: replacing the LEC of an organization that already has one (null: closed).
+  const [replacing, setReplacing] = useState<VoterListChoice | null>(null);
 
   useEffect(() => {
     if (!code) return;
@@ -62,16 +64,17 @@ export default function OrganizationSettings() {
     }
   };
 
-  const attachLec = async (create: boolean) => {
+  const attachLec = async (create: boolean, choice: VoterListChoice = lec) => {
     setBusy(create ? "lec-create" : "lec");
     setError(null);
     setSaved(null);
     try {
       const updated = await api<OrganizationAdmin>(`/manage/organizations/${code}/voter-list/`, {
         method: "PUT",
-        body: create ? { create: true, radius_km: lec.radius_km } : lec,
+        body: create ? { create: true, radius_km: choice.radius_km } : choice,
       });
       setOrganization(updated);
+      setReplacing(null);
       setSaved(`LEC « ${updated.voter_list_name} » rattachée.`);
     } catch (e) {
       setError(errorMessage(e));
@@ -195,6 +198,46 @@ export default function OrganizationSettings() {
                   </Button>
                 </div>
               </Card>
+            </>
+          )}
+
+          {user?.is_site_admin && organization.voter_list && (
+            <>
+              <SectionTitle>Changer de LEC</SectionTitle>
+              {replacing ? (
+                <Card className="space-y-3 p-3.5">
+                  <VoterListPicker value={replacing} onChange={setReplacing} />
+                  <Alert kind="warning">
+                    Les tournées en cours de l'organisation seront clôturées. Les visites déjà faites restent sur l'ancienne
+                    LEC.
+                  </Alert>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="secondary" onClick={() => setReplacing(null)} disabled={busy !== null}>
+                      Annuler
+                    </Button>
+                    <Button
+                      icon={Link2}
+                      loading={busy === "lec"}
+                      disabled={
+                        !replacing.voter_list ||
+                        (replacing.voter_list === organization.voter_list && replacing.radius_km === organization.radius_km)
+                      }
+                      onClick={() => attachLec(false, replacing)}
+                    >
+                      Changer
+                    </Button>
+                  </div>
+                </Card>
+              ) : (
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  icon={ArrowRightLeft}
+                  onClick={() => setReplacing({ voter_list: organization.voter_list, radius_km: organization.radius_km })}
+                >
+                  Changer la LEC ou le rayon
+                </Button>
+              )}
             </>
           )}
 

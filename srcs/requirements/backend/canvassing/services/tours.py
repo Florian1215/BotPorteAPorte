@@ -77,12 +77,14 @@ def expire_stale_tours() -> None:
             discard_tour(tour)
 
 
-def close_open_tours() -> dict:
+def close_open_tours(organization=None) -> dict:
     """Nightly sweep (see the `close_open_tours` command): every tour still open is closed, whatever its age.
-    Previews are dropped; an active tour is finished if a door was knocked, discarded otherwise."""
-    drafts, _ = Tour.objects.filter(status=Tour.TourStatus.DRAFT).delete()
+    Previews are dropped; an active tour is finished if a door was knocked, discarded otherwise.
+    `organization`: only its tours (its LEC is being replaced)."""
+    tours = Tour.objects.all() if organization is None else Tour.objects.filter(organization=organization)
+    drafts, _ = tours.filter(status=Tour.TourStatus.DRAFT).delete()
     finished = discarded = 0
-    for tour in Tour.objects.filter(status=Tour.TourStatus.ACTIVE):
+    for tour in tours.filter(status=Tour.TourStatus.ACTIVE):
         if tour.stops.exclude(result="").exists():
             finish_tour(tour)
             finished += 1

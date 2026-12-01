@@ -911,6 +911,26 @@ class SharedVoterListTests(TestCase):
         self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
         self.assertTrue(client.get("/api/manage/organizations/leipzig/").json()["voter_list_shared"])
 
+    def test_site_admin_replaces_the_lec(self):
+        from rest_framework.test import APIClient
+
+        leipzig = Organization.objects.get(code="leipzig")
+        other = VoterList.objects.create(name="LEC Leipzig")
+        url = "/api/manage/organizations/leipzig/voter-list/"
+        client = APIClient()
+
+        # Its responsable cannot replace it.
+        client.force_authenticate(self.manager)
+        self.assertEqual(client.put(url, {"voter_list": other.id}, format="json").status_code, 400)
+
+        client.force_authenticate(self.admin)
+        response = client.put(url, {"voter_list": other.id, "radius_km": 40}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        leipzig.refresh_from_db()
+        self.assertEqual((leipzig.voter_list_id, leipzig.radius_km), (other.id, 40))
+        # Same list and radius again: nothing to change.
+        self.assertEqual(client.put(url, {"voter_list": other.id, "radius_km": 40}, format="json").status_code, 400)
+
     def test_responsable_attaches_an_existing_lec(self):
         from rest_framework.test import APIClient
 

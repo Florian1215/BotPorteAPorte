@@ -6,6 +6,7 @@ urlpatterns = [
     path("members/", views.MemberListView.as_view()),
     path("members/<int:pk>/", views.MemberDetailView.as_view()),
     path("cities/", views.CitySearchView.as_view()),
+    path("cities/boundary/", views.CityBoundaryView.as_view()),
     path("organizations/", views.OrganizationAdminListView.as_view()),
     path("organizations/<slug:code>/", views.OrganizationAdminDetailView.as_view()),
     path("organizations/<slug:code>/logo/", views.OrganizationLogoUpdateView.as_view()),

@@ -118,6 +118,7 @@ function CreateOrganization({ onCancel, onCreated }: { onCancel: () => void; onC
     try {
       const body = new FormData();
       for (const [key, value] of Object.entries(form)) if (value !== null) body.append(key, String(value));
+      if (form.radius_km === null) body.append("radius_km", ""); // the city only
       if (logo) body.append("logo", logo);
       onCreated(await api<OrganizationAdmin>("/manage/organizations/", { method: "POST", body }));
     } catch (err) {
@@ -144,7 +145,7 @@ function CreateOrganization({ onCancel, onCreated }: { onCancel: () => void; onC
         />
       </Field>
       <CityPicker value={form} onChange={(city) => setForm({ ...form, ...city })} />
-      <VoterListPicker optional value={form} onChange={(choice) => setForm({ ...form, ...choice })} />
+      <VoterListPicker optional value={form} city={form} onChange={(choice) => setForm({ ...form, ...choice })} />
       <Field label="Logo (facultatif)">
         <div className="flex items-center gap-3">
           <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white ring-1 ring-zinc-950/[0.08]">

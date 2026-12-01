@@ -31,7 +31,8 @@ class OrganizationAdminSerializer(OrganizationSerializer):
     # Date (from the consulate's file name, else the import day) and file of the LEC the bot uses.
     voter_list_date = serializers.DateField(source="voter_list.list_date", read_only=True, default=None)
     voter_list_filename = serializers.CharField(source="voter_list.imported_filename", read_only=True, default=None)
-    radius_km = serializers.IntegerField(min_value=1, max_value=500, required=False)
+    # null: the city only (inside its OpenStreetMap boundary).
+    radius_km = serializers.IntegerField(min_value=1, max_value=500, required=False, allow_null=True)
     # Other organizations depend on the same LEC: only site admins import it then.
     voter_list_shared = serializers.SerializerMethodField()
 
@@ -69,6 +70,15 @@ class OrganizationAdminSerializer(OrganizationSerializer):
                 raise serializers.ValidationError({"city": "Choisis la ville dans la liste des résultats."})
         if self.instance is None and not attrs.get("city"):
             raise serializers.ValidationError({"city": "Choisis la ville de l'organisation."})
+        radius = attrs["radius_km"] if "radius_km" in attrs else getattr(self.instance, "radius_km", 30)
+        if radius is None and ({"radius_km"} | city_fields) & set(attrs):
+            from canvassing.services.city_boundary import boundary_for
+
+            get = lambda f: attrs[f] if f in attrs else getattr(self.instance, f, None)  # noqa: E731
+            boundary, problem = boundary_for(get("city"), get("country_code"), get("city_lat"), get("city_lon"))
+            if problem:
+                raise serializers.ValidationError({"radius_km": problem})
+            attrs["city_boundary"] = boundary
         return attrs
 
 

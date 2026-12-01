@@ -27,7 +27,8 @@ export type OrganizationAdmin = Organization & {
   voter_list_date?: string | null;
   voter_list_filename?: string | null;
   voter_list_shared?: boolean;
-  radius_km: number;
+  /** null: the city only (inside its OpenStreetMap boundary). */
+  radius_km: number | null;
 };
 
 /** A LEC to pick when attaching one to an organization (site admins and GA responsables). */

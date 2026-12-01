@@ -4,6 +4,7 @@ import secrets
 from datetime import date, datetime, time, timedelta
 
 from django.conf import settings
+from django.contrib.gis.db import models as gis_models
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.utils import timezone
@@ -85,9 +86,16 @@ class Organization(models.Model):
     voter_list = models.ForeignKey(
         VoterList, null=True, blank=True, on_delete=models.SET_NULL, related_name="organizations", verbose_name="LEC"
     )
+    # Empty: the city only (its OpenStreetMap boundary, `city_boundary`), not a circle around it.
     radius_km = models.PositiveIntegerField(
-        "rayon (km)", default=30, help_text="Adresses de la LEC prises en compte autour de la ville de l'organisation."
+        "rayon (km)",
+        default=30,
+        null=True,
+        blank=True,
+        help_text="Adresses de la LEC prises en compte autour de la ville de l'organisation (vide : la ville seulement).",
     )
+    # Administrative area of the city (OpenStreetMap), used when `radius_km` is empty.
+    city_boundary = gis_models.MultiPolygonField("limites de la ville", srid=4326, null=True, blank=True)
     # Logo stored in the database (small image) and served by /api/auth/organizations/<code>/logo/:
     # no media volume to share between containers.
     # Weight of each criterion in the score of the polling districts (see canvassing/services/scoring.py).

@@ -911,6 +911,32 @@ class SharedVoterListTests(TestCase):
         self.assertEqual(client.get(f"/api/manage/voter-lists/{self.voter_list.id}/addresses/import/").status_code, 403)
         self.assertTrue(client.get("/api/manage/organizations/leipzig/").json()["voter_list_shared"])
 
+    def test_city_only_uses_the_city_boundary(self):
+        from unittest import mock
+
+        from django.contrib.gis.geos import MultiPolygon, Polygon
+        from rest_framework.test import APIClient
+
+        from canvassing.services.scope import organization_addresses
+
+        # A small square around the Berlin address only (instead of OpenStreetMap's boundary).
+        square = MultiPolygon(Polygon.from_bbox((13.3, 52.45, 13.5, 52.6)), srid=4326)
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        with mock.patch("canvassing.services.city_boundary.city_boundary", return_value=square):
+            response = client.put("/api/manage/organizations/berlin/voter-list/", {"voter_list": self.voter_list.id, "radius_km": None}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNone(response.json()["radius_km"])
+        self.berlin.refresh_from_db()
+        self.assertEqual(list(organization_addresses(self.berlin).values_list("name", flat=True)), ["BERLINOIS"])
+        self.berlin.city_boundary = MultiPolygon(Polygon.from_bbox((0, 0, 1, 1)), srid=4326)
+        self.assertEqual(organization_addresses(self.berlin).count(), 0)
+
+        # No boundary in OpenStreetMap: refused, a radius has to be chosen.
+        with mock.patch("canvassing.services.city_boundary.city_boundary", return_value=None):
+            response = client.put("/api/manage/organizations/leipzig/voter-list/", {"voter_list": self.voter_list.id, "radius_km": None}, format="json")
+        self.assertEqual(response.status_code, 400)
+
     def test_site_admin_replaces_the_lec(self):
         from rest_framework.test import APIClient
 

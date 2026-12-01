@@ -177,7 +177,9 @@ export default function OrganizationSettings() {
                 </p>
                 <p className="text-sm text-zinc-500">
                   {organization.voter_list_name
-                    ? `Adresses à moins de ${organization.radius_km} km de ${organization.city || "la ville"}`
+                    ? organization.radius_km === null
+                      ? `Adresses dans la ville de ${organization.city || "l'organisation"}`
+                      : `Adresses à moins de ${organization.radius_km} km de ${organization.city || "la ville"}`
                     : "Aucune liste d'adresses rattachée"}
                 </p>
               </div>
@@ -188,7 +190,7 @@ export default function OrganizationSettings() {
             <>
               <SectionTitle>Rattacher une LEC</SectionTitle>
               <Card className="space-y-3 p-3.5">
-                <VoterListPicker value={lec} onChange={setLec} />
+                <VoterListPicker value={lec} city={organization} onChange={setLec} />
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="secondary" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>
                     Nouvelle LEC
@@ -206,7 +208,7 @@ export default function OrganizationSettings() {
               <SectionTitle>Changer de LEC</SectionTitle>
               {replacing ? (
                 <Card className="space-y-3 p-3.5">
-                  <VoterListPicker value={replacing} onChange={setReplacing} />
+                  <VoterListPicker value={replacing} city={organization} onChange={setReplacing} />
                   <Alert kind="warning">
                     Les tournées en cours de l'organisation seront clôturées. Les visites déjà faites restent sur l'ancienne
                     LEC.

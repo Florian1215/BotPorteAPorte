@@ -5,6 +5,7 @@ Who can do what:
 - responsable d'organisation: every right on their organization (members, roles);
 - administrateur·rice du site: every right on every organization, creates organizations.
 """
+import json
 from datetime import timedelta
 
 import requests
@@ -292,12 +293,22 @@ class OrganizationVoterListView(APIView):
         if replacing and not request.user.is_site_admin:
             raise ValidationError({"voter_list": "Cette organisation a déjà une LEC."})
         radius = request.data.get("radius_km", organization.radius_km)
-        try:
-            radius = int(radius)
-        except (TypeError, ValueError):
-            radius = 0
-        if not 1 <= radius <= 500:
-            raise ValidationError({"radius_km": "Rayon entre 1 et 500 km."})
+        if radius is not None:  # None: the city only, inside its boundary
+            try:
+                radius = int(radius)
+            except (TypeError, ValueError):
+                radius = 0
+            if not 1 <= radius <= 500:
+                raise ValidationError({"radius_km": "Rayon entre 1 et 500 km."})
+        boundary = organization.city_boundary
+        if radius is None and (boundary is None or radius != organization.radius_km):
+            from canvassing.services.city_boundary import boundary_for
+
+            boundary, problem = boundary_for(
+                organization.city, organization.country_code, organization.city_lat, organization.city_lon
+            )
+            if problem:
+                raise ValidationError({"radius_km": problem})
         if create:
             base = f"LEC {organization.city or organization.name}"
             name, n = base, 2
@@ -315,8 +326,8 @@ class OrganizationVoterListView(APIView):
                 from canvassing.services.tours import close_open_tours  # their stops are addresses of the former list
 
                 close_open_tours(organization)
-            organization.voter_list, organization.radius_km = voter_list, radius
-            organization.save(update_fields=["voter_list", "radius_km"])
+            organization.voter_list, organization.radius_km, organization.city_boundary = voter_list, radius, boundary
+            organization.save(update_fields=["voter_list", "radius_km", "city_boundary"])
         if replacing or (not create and Address.objects.filter(voter_list=voter_list).exists()):
             from canvassing.services import scoring  # the zones' density and ages count the voters of the list
 
@@ -479,6 +490,26 @@ class VoterListImportView(APIView):
 # --------------------------------------------------------------------------- city search
 
 PHOTON_URL = "https://photon.komoot.io/api/"
+
+
+class CityBoundaryView(APIView):
+    """GeoJSON of a city's boundary (OpenStreetMap), to show the "city only" area on the map before choosing it."""
+
+    def get(self, request):
+        user = request.user
+        if not (user.is_site_admin or user.can_manage_organization):
+            raise PermissionDenied("Réservé aux responsables d'organisation.")
+        from canvassing.services.city_boundary import boundary_for
+
+        params = request.query_params
+        try:
+            lat, lon = float(params["lat"]), float(params["lon"])
+        except (KeyError, ValueError):
+            lat = lon = None
+        boundary, problem = boundary_for(params.get("name", "")[:128], params.get("country_code", "")[:2].upper(), lat, lon)
+        if problem:
+            return Response({"detail": problem}, status=404)
+        return Response(json.loads(boundary.geojson))
 
 
 class CitySearchView(APIView):

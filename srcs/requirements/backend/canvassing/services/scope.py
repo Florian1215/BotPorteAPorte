@@ -1,7 +1,8 @@
 """Which addresses an organization works on: those of its voter list (LEC) around its city.
 
 Several organizations can share one list (e.g. Berlin and Leipzig, both on the Berlin consulate's list): the
-addresses and their visits are shared, and each organization only sees the ones within `radius_km` of its city.
+addresses and their visits are shared, and each organization only sees the ones within `radius_km` of its city,
+or, without a radius, the ones inside its city's boundary (`city_boundary`).
 """
 from django.contrib.gis.geos import Polygon
 from django.db.models import BooleanField, QuerySet
@@ -21,6 +22,10 @@ def organization_addresses(organization: Organization | None, queryset: QuerySet
     queryset = queryset.filter(voter_list_id=organization.voter_list_id)
     if organization.city_lat is None or organization.city_lon is None:
         return queryset  # no city: the whole list
+    if organization.radius_km is None:  # the city only
+        if organization.city_boundary is None:
+            return queryset.none()
+        return queryset.filter(location__within=organization.city_boundary)
     center = (organization.city_lat, organization.city_lon)
     return (
         queryset.filter(location__within=Polygon.from_bbox(bbox_around([center], organization.radius_km)))
@@ -40,6 +45,7 @@ ADDRESS_IN_ORGANIZATION_SQL = """
     a.voter_list_id = o.voter_list_id
     AND (
         o.city_lat IS NULL OR o.city_lon IS NULL
+        OR (o.radius_km IS NULL AND ST_Within(a.location, o.city_boundary))
         OR ST_DWithin(a.location::geography, ST_SetSRID(ST_MakePoint(o.city_lon, o.city_lat), 4326)::geography, o.radius_km * 1000)
     )
 """

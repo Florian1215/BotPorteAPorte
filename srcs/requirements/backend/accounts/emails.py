@@ -1,10 +1,12 @@
 """Emails sent by the site: login code (+ link), invitation of a member added beforehand, sign-up request / approval."""
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.db.models import Q
 from django.utils.html import escape
 
-from .models import Organization, Role, User
+from .models import LoginCode, Organization, Role, User
 
 BRAND = "#d1271c"
 
@@ -60,20 +62,27 @@ def send_login_code(request, email: str, code: str, token: str, organization: Or
 
 
 def send_invitation(request, email: str, organization: Organization, invited_by: str, role_label: str | None = None) -> None:
-    """`role_label`: shown when the person is not a plain militant·e ("comme Responsable d'organisation")."""
-    link = f"{site_url(request)}/login"
+    """`role_label`: shown when the person is not a plain militant·e ("comme Responsable d'organisation").
+
+    The link logs in directly (the email and the organization are known): the person only gives their name and
+    accepts the confidentiality agreement. Single use, valid `INVITATION_LINK_TTL_DAYS`; afterwards, the usual login.
+    """
+    days = settings.INVITATION_LINK_TTL_DAYS
+    _, _, token = LoginCode.issue(email, organization, ttl=timedelta(days=days))
+    link = f"{site_url(request)}/login/verify?token={token}"
     as_role = f" comme {role_label.lower() if role_label.startswith('Militant') else role_label}" if role_label else ""
     subject = f"Tu as été ajouté·e à {organization.name}"
     text = (
         f"{invited_by} t'a ajouté·e à {organization.name}{as_role} pour faire du porte-à-porte.\n\n"
-        f"Pour te connecter, ouvre {link}, choisis « {organization.name} » et entre cette adresse email : "
-        "tu recevras un code de connexion. Pas de mot de passe à retenir."
+        f"Pour rejoindre l'équipe, ouvre ce lien : tu n'auras plus qu'à indiquer ton nom.\n{link}\n\n"
+        f"Le lien est valable {days} jours et ne sert qu'une fois. Ensuite, connecte-toi sur {site_url(request)}/login "
+        f"en choisissant « {organization.name} » et cette adresse email : pas de mot de passe à retenir."
     )
     body = f"""<p style="margin:0;font-size:15px;line-height:1.5"><strong>{escape(invited_by)}</strong> t'a ajouté·e à
           <strong>{escape(organization.name)}</strong>{escape(as_role)} pour faire du porte-à-porte.</p>
-          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Choisis « {escape(organization.name)} » et entre cette adresse email :
-          tu recevras un code de connexion. Pas de mot de passe à retenir.</p>"""
-    html = _layout("Bienvenue dans l'équipe", body, "Me connecter", link, "Tu reçois cet email parce qu'un·e responsable de ton groupe d'action a ajouté ton adresse.")
+          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Clique sur le bouton pour rejoindre l'équipe :
+          tu n'auras plus qu'à indiquer ton nom. Pas de mot de passe à retenir.</p>"""
+    html = _layout("Bienvenue dans l'équipe", body, "Rejoindre l'équipe", link, "Tu reçois cet email parce qu'un·e responsable de ton groupe d'action a ajouté ton adresse.")
     message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [email])
     message.attach_alternative(html, "text/html")
     message.send()

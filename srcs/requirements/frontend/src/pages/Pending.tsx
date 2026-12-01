@@ -89,7 +89,7 @@ export function AskName() {
   const signer = [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
 
   return (
-    <AuthShell title="Comment t'appelles-tu ?" subtitle="Pour que ton organisation sache qui valider." organization={user?.organization}>
+    <AuthShell title="Comment t'appelles-tu ?" subtitle={user?.is_approved ? "Pour que ton organisation sache qui tu es." : "Pour que ton organisation sache qui valider."} organization={user?.organization}>
       <form onSubmit={submit} className="space-y-4">
         {error && <Alert>{error}</Alert>}
         <Field label="Prénom">

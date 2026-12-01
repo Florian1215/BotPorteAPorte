@@ -148,6 +148,8 @@ CANVASSING_TOURS_CLOSE_TIME = env("CANVASSING_TOURS_CLOSE_TIME", "06:00")
 # --- Passwordless login (one-time code + link sent by email) ---
 LOGIN_CODE_TTL_MINUTES = int(env("LOGIN_CODE_TTL_MINUTES", "15"))
 LOGIN_CODE_MAX_ATTEMPTS = 5
+# Link of the invitation email (member added by a responsable): logs in directly, longer lived than a login code.
+INVITATION_LINK_TTL_DAYS = int(env("INVITATION_LINK_TTL_DAYS", "7"))
 LOGIN_CODE_MAX_PER_HOUR = 5  # codes requested per email address
 # Public URL of the site, used in the login link (e.g. https://porte-a-porte.example.org). Blank = request host.
 PUBLIC_URL = env("PUBLIC_URL").rstrip("/")

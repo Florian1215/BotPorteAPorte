@@ -355,8 +355,10 @@ class LoginCode(models.Model):
         organization: Organization | None = None,
         purpose: str = Purpose.LOGIN,
         user: "User | None" = None,
+        ttl: timedelta | None = None,
     ) -> tuple["LoginCode", str, str]:
-        """Create a code; returns (instance, code, token). Previous unused codes for the same thing are revoked."""
+        """Create a code; returns (instance, code, token). Previous unused codes for the same thing are revoked.
+        `ttl`: validity (default `LOGIN_CODE_TTL_MINUTES`; longer for the link of an invitation)."""
         email = normalize_email(email)
         now = timezone.now()
         previous = cls.objects.filter(purpose=purpose, used_at__isnull=True)
@@ -371,7 +373,7 @@ class LoginCode(models.Model):
             organization=organization,
             code_hash=_digest("code", f"{email}:{code}"),
             token_hash=_digest("token", token),
-            expires_at=now + timedelta(minutes=settings.LOGIN_CODE_TTL_MINUTES),
+            expires_at=now + (ttl or timedelta(minutes=settings.LOGIN_CODE_TTL_MINUTES)),
         )
         return instance, code, token
 

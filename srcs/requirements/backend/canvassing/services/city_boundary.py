@@ -9,7 +9,6 @@ from django.core.cache import cache
 from geopy.exc import GeopyError
 from geopy.geocoders import Nominatim
 
-from .geocoding import server_for
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +18,9 @@ class BoundaryUnavailable(Exception):
 
 
 def _geocoder(country_code: str) -> Nominatim:
-    domain, _ = server_for(country_code)
+    """NOMINATIM_DOMAIN when set, else the public server (not the per-country ones of the imports: their
+    boundaries are not guaranteed). A few requests only, when choosing an area, cached a week."""
+    domain = settings.NOMINATIM_DOMAIN or None
     kwargs = {"user_agent": settings.NOMINATIM_USER_AGENT, "timeout": 15}
     if domain:
         kwargs["domain"] = domain

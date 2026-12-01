@@ -21,10 +21,19 @@ export default function Pending() {
             <Hourglass className="size-6" />
           </span>
           <p className="mt-3 font-semibold text-amber-950">
-            {user.suspended_at ? "Ton accès est suspendu" : "Inscription en attente de validation"}
+            {user.suspended_at
+              ? "Ton accès est suspendu"
+              : user.is_approved && user.access_until
+                ? "Ton accès d'une journée est terminé"
+                : "Inscription en attente de validation"}
           </p>
           <p className="mt-1 text-sm leading-relaxed text-amber-900/80">
-            {user.suspended_at && user.organization ? (
+            {user.is_approved && user.access_until && user.organization ? (
+              <>
+                Merci pour ton aide ! Pour participer à nouveau, demande à un·e responsable de <strong>{user.organization.name}</strong>{" "}
+                de prolonger ton accès, avec ton adresse :
+              </>
+            ) : user.suspended_at && user.organization ? (
               <>
                 Un·e responsable de <strong>{user.organization.name}</strong> a suspendu ton accès au porte-à-porte. Contacte-les
                 pour le retrouver, avec ton adresse :

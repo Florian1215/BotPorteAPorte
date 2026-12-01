@@ -4,6 +4,8 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.db.models import Q
+from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.html import escape
 
 from .models import LoginCode, Organization, Role, User
@@ -61,7 +63,9 @@ def send_login_code(request, email: str, code: str, token: str, organization: Or
     message.send()
 
 
-def send_invitation(request, email: str, organization: Organization, invited_by: str, role_label: str | None = None) -> None:
+def send_invitation(
+    request, email: str, organization: Organization, invited_by: str, role_label: str | None = None, access_until=None
+) -> None:
     """`role_label`: shown when the person is not a plain militant·e ("comme Responsable d'organisation").
 
     The link logs in directly (the email and the organization are known): the person only gives their name and
@@ -71,6 +75,8 @@ def send_invitation(request, email: str, organization: Organization, invited_by:
     _, _, token = LoginCode.issue(email, organization, ttl=timedelta(days=days))
     link = f"{site_url(request)}/login/verify?token={token}"
     as_role = f" comme {role_label.lower() if role_label.startswith('Militant') else role_label}" if role_label else ""
+    if access_until is not None:  # one-day member: until the next morning
+        as_role += f" pour la journée du {date_format(timezone.localtime(access_until) - timedelta(days=1), 'l j F')}"
     subject = f"Tu as été ajouté·e à {organization.name}"
     text = (
         f"{invited_by} t'a ajouté·e à {organization.name}{as_role} pour faire du porte-à-porte.\n\n"

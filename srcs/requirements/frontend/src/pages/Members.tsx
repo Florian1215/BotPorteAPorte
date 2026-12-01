@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Crown, Mail, PauseCircle, PlayCircle, Search, Settings2, Shield, ShieldCheck, User, UserPlus, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, Crown, Infinity as Permanent, Mail, PauseCircle, PlayCircle, Search, Settings2, Shield, ShieldCheck, User, UserPlus, Users, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
@@ -9,6 +9,7 @@ import { Alert, Button, EmptyState, inputClass, Loading, SectionTitle, Sheet, Sp
 import { useAuth } from "../context/AuthContext";
 import { notifyPendingChanged } from "../hooks/usePendingCount";
 import { ROLE_LABEL, ROLES } from "../lib/constants";
+import { accessEnd, todayIso } from "../lib/format";
 
 const RANK: Record<Role, number> = { militant: 0, experienced: 1, manager: 2, admin: 3 };
 
@@ -204,6 +205,7 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
   const [pos, setPos] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
   const editable = !isMe && RANK[member.role] <= RANK[myRole];
   const suspended = !member.is_approved && member.suspended_at !== null;
+  const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
 
   // Open below the label, or above it when there isn't enough room below in the viewport.
   useLayoutEffect(() => {
@@ -237,7 +239,7 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
 
-  const patch = async (body: { role?: Role; is_approved?: boolean }, key: string) => {
+  const patch = async (body: { role?: Role; is_approved?: boolean; access_until?: null }, key: string) => {
     setBusy(key);
     setError(null);
     try {
@@ -253,7 +255,7 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
 
   return (
     <div className="flex items-center gap-3 px-1 py-3">
-      <div className={suspended ? "opacity-40 grayscale" : ""}>
+      <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
         <Avatar member={member} />
       </div>
       <div className="min-w-0 flex-1">
@@ -265,6 +267,11 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
             <span className="font-medium text-zinc-500">
               <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
               Accès suspendu
+            </span>
+          ) : member.access_until ? (
+            <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
+              <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
+              {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
             </span>
           ) : (
             <>
@@ -324,6 +331,16 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
               );
             })}
             <div className="my-1 border-t border-zinc-950/5" />
+            {member.access_until && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => patch({ access_until: null }, "permanent")}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold active:bg-zinc-50"
+              >
+                {busy === "permanent" ? <Spinner className="size-4 text-brand-600" /> : <Permanent className="size-4" />} Rendre l'accès permanent
+              </button>
+            )}
             {confirmSuspend ? (
               <div className="space-y-2 px-2.5 py-1.5">
                 <p className="text-xs text-zinc-600">Plus d'accès au porte-à-porte. Tu pourras le réactiver depuis cette liste.</p>
@@ -368,6 +385,8 @@ function AddMember({
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("militant");
+  const [oneDay, setOneDay] = useState(false);
+  const [day, setDay] = useState(todayIso);
   const roles = myRole ? ROLES.filter((r) => RANK[r.value] <= RANK[myRole]) : [];
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -377,7 +396,7 @@ function AddMember({
     setLoading(true);
     setError(null);
     try {
-      onAdded(await api<Member>("/manage/members/", { method: "POST", body: { email, organization, role } }));
+      onAdded(await api<Member>("/manage/members/", { method: "POST", body: { email, organization, role, access_day: oneDay ? day : null } }));
     } catch (err) {
       setError(errorMessage(err));
       setLoading(false);
@@ -403,6 +422,26 @@ function AddMember({
           required
           autoFocus
         />
+      </div>
+      <div className="space-y-2 rounded-xl bg-white p-2.5 ring-1 ring-zinc-950/5">
+        <label className="flex cursor-pointer items-center gap-2.5">
+          <input type="checkbox" className="size-5 shrink-0 accent-brand-600" checked={oneDay} onChange={(e) => setOneDay(e.target.checked)} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold">Accès d'une journée</span>
+            <span className="block text-xs text-zinc-500">Pour quelqu'un de passage : l'accès s'arrête le lendemain matin.</span>
+          </span>
+        </label>
+        {oneDay && (
+          <input
+            type="date"
+            className={inputClass}
+            value={day}
+            min={todayIso()}
+            onChange={(e) => setDay(e.target.value)}
+            aria-label="Jour de l'accès"
+            required
+          />
+        )}
       </div>
       {roles.length > 1 && (
         <div role="radiogroup" aria-label="Rôle" className="space-y-1">

@@ -72,6 +72,8 @@ export type User = {
   route_display: RouteDisplay;
   /** Date the confidentiality agreement (RGPD) was accepted; null = to be asked before anything else. */
   confidentiality_accepted_at: string | null;
+  /** Temporary member (one day of canvassing): no access after this moment. */
+  access_until: string | null;
 };
 
 export type NavigationApp = "google" | "apple";
@@ -86,6 +88,8 @@ export type Member = {
   is_approved: boolean;
   /** Suspended by a responsable: listed with the members (to reactivate), not with the sign-ups. */
   suspended_at: string | null;
+  /** Temporary member (one day of canvassing): no access after this moment; null = permanent. */
+  access_until: string | null;
   organization: string | null;
   date_joined: string;
   last_login: string | null;

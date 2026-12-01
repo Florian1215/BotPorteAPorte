@@ -1,7 +1,7 @@
 import hmac
 import re
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, BaseUserManager
@@ -28,6 +28,12 @@ def lec_month(filename: str, imported_at) -> date | None:
         return None
     day = timezone.localdate(imported_at)
     return day.replace(day=1)
+
+
+def one_day_access_until(day: date) -> datetime:
+    """End of a one-day access for `day`: the next morning at CANVASSING_TOURS_CLOSE_TIME (when the tours close)."""
+    hour, minute = (int(x) for x in settings.CANVASSING_TOURS_CLOSE_TIME.split(":"))
+    return datetime.combine(day + timedelta(days=1), time(hour, minute), tzinfo=timezone.get_current_timezone())
 
 
 class VoterList(models.Model):
@@ -185,6 +191,8 @@ class User(AbstractUser):
     is_approved = models.BooleanField("compte validé", default=False)
     # Suspended by a responsable (not approved any more, but not a sign-up to validate either).
     suspended_at = models.DateTimeField("suspendu·e le", null=True, blank=True)
+    # Temporary member (e.g. added for one day of canvassing): no access any more after this moment.
+    access_until = models.DateTimeField("accès jusqu'au", null=True, blank=True)
     # Telegram account used with the old bot, set by a site admin in the Django admin: the visits made with it are
     # theirs (see `link_telegram_visits`).
     telegram_id = models.BigIntegerField(
@@ -240,8 +248,12 @@ class User(AbstractUser):
         return ROLE_RANK[Role(self.effective_role)] >= ROLE_RANK[Role(minimum)]
 
     @property
+    def access_expired(self) -> bool:
+        return self.access_until is not None and self.access_until <= timezone.now()
+
+    @property
     def is_active_member(self) -> bool:
-        return self.is_approved or self.is_site_admin
+        return (self.is_approved and not self.access_expired) or self.is_site_admin
 
     @property
     def can_canvass(self) -> bool:

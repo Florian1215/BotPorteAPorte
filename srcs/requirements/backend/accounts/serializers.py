@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
@@ -129,8 +131,9 @@ class MeSerializer(serializers.ModelSerializer):
             "navigation_app",
             "route_display",
             "confidentiality_accepted_at",
+            "access_until",
         ]
-        read_only_fields = ["confidentiality_accepted_at"]
+        read_only_fields = ["confidentiality_accepted_at", "access_until"]
 
 
 class ProfileSerializer(serializers.ModelSerializer):
@@ -160,7 +163,8 @@ class MemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            "id", "email", "first_name", "last_name", "role", "is_approved", "suspended_at", "organization", "date_joined", "last_login",
+            "id", "email", "first_name", "last_name", "role", "is_approved", "suspended_at", "access_until", "organization",
+            "date_joined", "last_login",
         ]
 
 
@@ -173,9 +177,18 @@ class MemberCreateSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=Role.choices, default=Role.MILITANT)
     organization = serializers.SlugRelatedField(slug_field="code", queryset=Organization.objects.all(), required=False)
     send_invitation = serializers.BooleanField(default=True)
+    # Temporary member: access for that day only (until the next morning, see `one_day_access_until`).
+    access_day = serializers.DateField(required=False, allow_null=True, default=None)
 
     def validate_email(self, value: str) -> str:
         return normalize_email(value)
+
+    def validate_access_day(self, value):
+        if value is not None:
+            today = timezone.localdate()
+            if not today <= value <= today + timedelta(days=90):
+                raise serializers.ValidationError("Choisis un jour entre aujourd'hui et dans 3 mois.")
+        return value
 
 
 class MemberUpdateSerializer(serializers.Serializer):
@@ -183,6 +196,8 @@ class MemberUpdateSerializer(serializers.Serializer):
 
     role = serializers.ChoiceField(choices=Role.choices, required=False)
     is_approved = serializers.BooleanField(required=False)
+    # null: the temporary member becomes a permanent one.
+    access_until = serializers.DateTimeField(required=False, allow_null=True)
 
 
 class LoginRequestSerializer(serializers.Serializer):

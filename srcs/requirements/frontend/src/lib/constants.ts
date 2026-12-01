@@ -17,7 +17,7 @@ export const LAST_ORGANIZATION_KEY = "canvassing:last-organization";
 /** Max deviation from the ideal route, free tour (km). Same options as the bot. */
 export const RADIUS_OPTIONS_KM = [0.1, 0.2, 0.5, 1, 2, 5, 10];
 /** Search radius for nearby addresses (km). Same options as the bot. */
-export const NEARBY_RADIUS_OPTIONS_KM = [0.2, 1, 2, 5, 10];
+export const NEARBY_RADIUS_OPTIONS_KM = [0.2, 1, 5, 10, 50];
 
 export const DEFAULT_CENTER: [number, number] = [52.52, 13.405];
 

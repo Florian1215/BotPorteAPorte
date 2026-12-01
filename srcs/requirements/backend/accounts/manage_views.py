@@ -26,7 +26,7 @@ from canvassing.services import address_import
 
 from .emails import send_account_approved, send_invitation
 from .images import InvalidImage, process_logo
-from .models import ROLE_RANK, LoginCode, Organization, Role, User, VoterList
+from .models import ROLE_RANK, LoginCode, Organization, Role, User, VoterList, one_day_access_until
 from .permissions import CanValidate, IsSiteAdmin
 from .serializers import (
     MemberCreateSerializer,
@@ -116,6 +116,7 @@ class MemberListView(APIView):
         if ROLE_RANK[Role(data["role"])] > ROLE_RANK[Role(me.effective_role)]:
             raise PermissionDenied("Tu ne peux pas donner un rôle supérieur au tien.")
 
+        access_until = one_day_access_until(data["access_day"]) if data["access_day"] else None
         member = User.objects.filter(email=data["email"]).first()
         if member is not None:
             if member.organization_id != organization.id:
@@ -126,6 +127,7 @@ class MemberListView(APIView):
                 return Response({"detail": "Cette personne est déjà membre."}, status=status.HTTP_409_CONFLICT)
             # Already signed up and waiting: adding them is approving them.
             member.is_approved = True
+            member.access_until = access_until
             member.role = data["role"]
             member.first_name = member.first_name or data["first_name"]
             member.last_name = member.last_name or data["last_name"]
@@ -140,12 +142,14 @@ class MemberListView(APIView):
             organization=organization,
             role=data["role"],
             is_approved=True,
+            access_until=access_until,
         )
         if data["send_invitation"]:
             try:
                 send_invitation(
                     request, member.email, organization, invited_by=me.display_name,
                     role_label=Role(data["role"]).label if data["role"] != Role.MILITANT else None,
+                    access_until=access_until,
                 )
             except Exception:
                 pass  # the account exists; they can still log in from the site
@@ -173,8 +177,11 @@ class MemberDetailView(APIView):
 
         approving = data.get("is_approved") is True and not member.is_approved and member.suspended_at is None
         reactivating = data.get("is_approved") is True and member.suspended_at is not None
-        other_changes = reactivating or ("role" in data and data["role"] != member.role) or (
-            data.get("is_approved") is False and member.is_approved
+        other_changes = (
+            reactivating
+            or ("role" in data and data["role"] != member.role)
+            or (data.get("is_approved") is False and member.is_approved)
+            or ("access_until" in data and data["access_until"] != member.access_until)
         )
         if approving and not me.can_validate_member(member):
             raise PermissionDenied("Tu ne peux pas valider ce compte.")

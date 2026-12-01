@@ -31,6 +31,47 @@ class InvitationLinkTests(TestCase):
         self.assertNotEqual(Client().post("/api/auth/login/link/", {"token": token}, content_type="application/json").status_code, 200)
 
 
+class OneDayMemberTests(TestCase):
+    def test_one_day_member_loses_access_the_next_morning(self):
+        from datetime import datetime, time, timedelta
+        from unittest import mock
+
+        from django.utils import timezone
+
+        organization = Organization.objects.create(code="o", name="GA Berlin")
+        manager = User.objects.create_user(email="resp@demo.test", organization=organization, role=Role.MANAGER, is_approved=True)
+        client = Client()
+        client.force_login(manager)
+        today = timezone.localdate()
+        response = client.post(
+            "/api/manage/members/",
+            {"email": "jour@demo.test", "access_day": today.isoformat()},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        member = User.objects.get(email="jour@demo.test")
+        tz = timezone.get_current_timezone()
+        self.assertEqual(member.access_until, datetime.combine(today + timedelta(days=1), time(6, 0), tzinfo=tz))
+        self.assertIn("pour la journée du", mail.outbox[0].body)
+        self.assertTrue(member.can_canvass)
+        with mock.patch("django.utils.timezone.now", return_value=member.access_until + timedelta(minutes=1)):
+            self.assertFalse(member.can_canvass)
+
+        # A day in the past is refused.
+        response = client.post(
+            "/api/manage/members/",
+            {"email": "hier@demo.test", "access_day": (today - timedelta(days=1)).isoformat()},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+        # Made permanent by the responsable.
+        response = client.patch(f"/api/manage/members/{member.pk}/", {"access_until": None}, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        member.refresh_from_db()
+        self.assertIsNone(member.access_until)
+
+
 class SignUpEmailTests(TestCase):
     def setUp(self):
         self.organization = Organization.objects.create(code="o", name="GA Berlin")

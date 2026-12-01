@@ -185,10 +185,6 @@ export default function OrganizationSettings() {
             <>
               <SectionTitle>Rattacher une LEC</SectionTitle>
               <Card className="space-y-3 p-3.5">
-                <p className="text-sm text-zinc-500">
-                  Choisis la LEC existante dont dépend ton organisation. Si elle n'existe pas encore, crée-la puis
-                  importe la liste électorale consulaire.
-                </p>
                 <VoterListPicker value={lec} onChange={setLec} />
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="secondary" icon={Plus} loading={busy === "lec-create"} onClick={() => attachLec(true)}>

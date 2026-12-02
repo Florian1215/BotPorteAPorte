@@ -33,6 +33,7 @@ from typing import Callable
 
 import pandas as pd
 import requests
+from django.conf import settings
 from django.contrib.gis.gdal import CoordTransform, DataSource, OGRGeometry, SpatialReference
 from django.contrib.gis.gdal.error import GDALException
 from django.contrib.gis.geos import GEOSException, GEOSGeometry, MultiPolygon
@@ -181,7 +182,8 @@ def overpass_areas(query: str) -> list[dict]:
     for url in OVERPASS_URLS:
         try:
             response = requests.post(url, data={"data": f"[out:json][timeout:120];{query}out geom;"},
-                                     timeout=150, headers={"User-Agent": BROWSER_UA})
+                                     # overpass-api.de refuses browser-like agents (406): say who we are
+                                     timeout=150, headers={"User-Agent": settings.NOMINATIM_USER_AGENT})
             response.raise_for_status()
             payload = response.json()
             break
@@ -219,6 +221,8 @@ AREA_QUERIES = {
                  'rel(area.a)["boundary"="administrative"]["admin_level"="9"]["ref"];',
     "dresden": 'area["de:amtlicher_gemeindeschluessel"="14612000"]->.a;'
                'rel(area.a)["boundary"="administrative"]["admin_level"="9"];',
+    "saarbruecken": 'area["de:amtlicher_gemeindeschluessel"="10041100"]->.a;'
+                    'rel(area.a)["boundary"="administrative"]["admin_level"="10"]["ref"];',
     "warszawa": 'rel["boundary"="administrative"]["admin_level"="6"]["name"="Warszawa"];map_to_area->.a;'
                 'rel(area.a)["boundary"="administrative"]["admin_level"="9"]["teryt:terc"];',
 }
@@ -618,6 +622,12 @@ def darmstadt_zones():
     return zones_by(static_areas("darmstadt"), lambda a: str(a["ref"])[0], lambda a: a["name"])
 
 
+# ---- Saarbrücken: no map of the 123 districts → its 20 Stadtteile from OpenStreetMap (ref "11"…"48"); the
+# district numbers begin with the Stadtteil ("1111" → 11 Alt-Saarbrücken, "4811" → 48 Bübingen).
+def saarbruecken_zones():
+    return zones_by(static_areas("saarbruecken"), lambda a: str(a["ref"]), lambda a: a["name"])
+
+
 # ---- Dresden: no map of the districts → its 10 Stadtbezirke and 9 Ortschaften from OpenStreetMap. The district
 # numbers begin with the statistical Stadtteil (2 digits); the first one is the Stadtbezirk.
 DRESDEN_BEZIRKE = {
@@ -881,6 +891,10 @@ PACKS: dict[str, Pack] = {
         Pack("bielefeld_btw25", "Bielefeld", "DE", 52.0302, 8.5325, "Bundestag 2025", GERMAN,
              "184 bureaux de vote (vote à l'urne).",
              (BTW25_SOURCE, "Stadt Bielefeld – Open Data"), _german("Bielefeld, Stadt", "wbz", bielefeld_zones)),
+        Pack("saarbruecken_btw25", "Sarrebruck", "DE", 49.2402, 6.9969, "Bundestag 2025", "quartiers",
+             "20 quartiers (la ville ne publie pas la carte de ses 123 bureaux), contours OpenStreetMap.",
+             (BTW25_SOURCE, "OpenStreetMap"),
+             _german("Saarbrücken,", "wbz", saarbruecken_zones, group=lambda k: k.zfill(4)[:2])),
         Pack("linz_nr2024", "Linz", "AT", 48.3069, 14.2858, "Nationalrat 2024", GERMAN,
              "215 bureaux (Wahlsprengel), KPÖ en parti de référence.",
              ("Stadt Linz – Open Data",), build_linz),

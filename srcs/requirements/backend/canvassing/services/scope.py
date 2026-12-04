@@ -75,3 +75,29 @@ ADDRESS_IN_ORGANIZATION_SQL = """
         OR ST_DWithin(a.location::geography, ST_SetSRID(ST_MakePoint(o.city_lon, o.city_lat), 4326)::geography, o.radius_km * 1000)
     )
 """
+
+
+def access_district_ids(user) -> dict[int, list[int]]:
+    """Polling districts of other organizations the member can canvass through their running temporary accesses:
+    those on the access's LEC that touch its zone, by organization (for the predefined tours)."""
+    from ..models import District
+
+    by_organization: dict[int, set[int]] = {}
+    for access in TemporaryAccess.active().filter(user=user):
+        districts = (
+            District.objects.filter(organization__voter_list_id=access.voter_list_id)
+            .exclude(organization_id=user.organization_id)
+            .filter(geometry__bboverlaps=Polygon.from_bbox(bbox_around([(access.lat, access.lon)], access.radius_km)))
+            .alias(
+                near=RawSQL(
+                    "ST_DWithin(geometry::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s)",
+                    (access.lon, access.lat, access.radius_km * 1000),
+                    output_field=BooleanField(),
+                )
+            )
+            .filter(near=True)
+            .values_list("organization_id", "id")
+        )
+        for organization_id, district_id in districts:
+            by_organization.setdefault(organization_id, set()).add(district_id)
+    return {organization_id: sorted(ids) for organization_id, ids in by_organization.items()}

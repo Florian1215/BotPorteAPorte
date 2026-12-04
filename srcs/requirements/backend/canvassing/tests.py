@@ -1197,3 +1197,38 @@ class TemporaryAccessTests(TestCase):
         self.assertEqual(str(share.ends_on), later)
         client.delete(f"/api/manage/temporary-accesses/{access_id}/")
         self.assertFalse(TemporaryAccess.objects.exists())
+
+    def test_the_zones_of_the_access_city_are_offered_for_prepared_tours(self):
+        from unittest import mock
+
+        from django.contrib.gis.geos import MultiPolygon, Polygon
+        from django.test import Client
+
+        from canvassing.models import District
+
+        hamburg = Organization.objects.create(
+            code="hamburg", name="Hambourg", city="Hamburg", city_lat=53.55, city_lon=9.99, radius_km=30, voter_list=self.hamburg_list
+        )
+        square = lambda x, y: MultiPolygon(Polygon.from_bbox((x - 0.01, y - 0.01, x + 0.01, y + 0.01)), srid=4326)  # noqa: E731
+        zone = District.objects.create(organization=hamburg, code="1", name="Neustadt", geometry=square(9.99, 53.55), score=80)
+        far = District.objects.create(organization=hamburg, code="2", name="Bergedorf", geometry=square(10.6, 53.3), score=90)
+        client = Client()
+        client.force_login(self.member)
+        self.assertEqual(client.get("/api/areas/").json(), [])
+        body = {"kind": "predefined", "area_id": zone.id, "start": {"lat": 53.55, "lon": 9.99}}
+        self.assertEqual(client.post("/api/tours/", body, content_type="application/json").status_code, 404)
+
+        client.force_login(self.admin)
+        self.grant(client)  # Hamburg, 10 km
+        client.force_login(self.member)
+        areas = client.get("/api/areas/").json()
+        self.assertEqual([(a["name"], a["n_to_visit"]) for a in areas], [("Neustadt", 1)])  # not Bergedorf, 40 km away
+        with mock.patch("canvassing.services.tours.routing.distance_matrix", return_value=[[0, 1], [1, 0]]), mock.patch(
+            "canvassing.services.tours.routing.route_through",
+            return_value=mock.Mock(geometry=[(53.55, 9.99), (53.55, 9.99)], distance_m=10, duration_s=10, approximate=True),
+        ):
+            response = client.post("/api/tours/", body, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(len(response.json()["stops"]), 1)  # the Hamburg address
+        body["area_id"] = far.id
+        self.assertEqual(client.post("/api/tours/", body, content_type="application/json").status_code, 404)

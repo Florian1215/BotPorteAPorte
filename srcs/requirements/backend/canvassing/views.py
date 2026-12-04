@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.contrib.gis.geos import Polygon
 from django.db.models import BooleanField, Count, Q
 from django.db.models.expressions import RawSQL
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -32,7 +33,7 @@ from .services import districts as district_service
 from .services import elections as election_service
 from .services import scoring
 from .services import social as social_service
-from .services.scope import organization_addresses, user_addresses
+from .services.scope import access_district_ids, organization_addresses, user_addresses
 from .services import tours as tour_service
 from .services.geo import bbox_around
 
@@ -69,7 +70,12 @@ class TourListView(CanvasserView):
         if data["kind"] == Tour.Kind.FREE:
             tour = tour_service.prepare_free_tour(request.user, data["start"], data["end"], data["radius_km"])
         else:
-            area = get_object_or_404(District, pk=data["area_id"], organization_id=request.user.organization_id)
+            area = get_object_or_404(District, pk=data["area_id"])
+            # Their organization's zones, or those of the city of a running temporary access.
+            if area.organization_id != request.user.organization_id and area.id not in {
+                pk for ids in access_district_ids(request.user).values() for pk in ids
+            }:
+                raise Http404
             tour = tour_service.prepare_predefined_tour(request.user, area, data["start"])
         return Response(tour_to_dict(tour), status=status.HTTP_201_CREATED)
 
@@ -171,7 +177,8 @@ def point_param(request) -> tuple[float, float] | None:
 
 
 class AreaListView(CanvasserView):
-    """Best polling districts of the user's organization (by score) that still have addresses to visit.
+    """Best polling districts of the user's organization (by score) that still have addresses to visit, plus those
+    of the cities of their running temporary accesses (zones of the organizations there).
 
     ?lat=&lon=: only the districts within ?radius_km= (one of AREAS_RADII_KM) of that position.
     """
@@ -179,6 +186,8 @@ class AreaListView(CanvasserView):
     def get(self, request):
         organization_id = request.user.organization_id
         progress = district_service.progress(organization_id)
+        for other_id, district_ids in access_district_ids(request.user).items():
+            progress.update(district_service.progress(other_id, district_ids))
         candidates = [pk for pk, p in progress.items() if p["to_visit"] > 0]
         queryset = District.objects.filter(id__in=candidates)
         position = point_param(request)

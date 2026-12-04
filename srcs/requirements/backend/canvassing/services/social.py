@@ -172,7 +172,9 @@ def apply_saved(organization) -> int | None:
     values = (organization.social_upload or {}).get("values")
     if not values:
         return None
-    districts = list(District.objects.filter(organization=organization).only("id", "code", "social_value"))
+    from .owners import owner_districts
+
+    districts = list(owner_districts(organization).only("id", "code", "social_value"))
     for d in districts:
         d.social_value = values.get(d.code)
     District.objects.bulk_update(districts, ["social_value"], batch_size=500)

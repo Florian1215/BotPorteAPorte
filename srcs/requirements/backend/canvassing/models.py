@@ -139,6 +139,37 @@ class Address(models.Model):
         return self.first_names.split(" ")[0] if self.first_names else ""
 
 
+class ZoneCity(models.Model):
+    """Polling districts of a city imported on a voter list (LEC) by a site admin, without any organization there.
+
+    Used by members with a temporary access to that city (predefined tours). Same score settings as an organization
+    (`score_weights`, reference party, social indicator: set by the pack), so the district services take either.
+    """
+
+    voter_list = models.ForeignKey(VoterList, on_delete=models.CASCADE, related_name="zone_cities", verbose_name="LEC")
+    pack = models.CharField("pack", max_length=32)  # `services/packs.py`
+    city = models.CharField("ville", max_length=128)
+    city_lat = models.FloatField(null=True, blank=True)
+    city_lon = models.FloatField(null=True, blank=True)
+    country_code = models.CharField("pays", max_length=2, default="DE")
+    score_weights = models.JSONField("pondération du score", default=dict, blank=True)
+    reference_party = models.CharField("parti de référence", max_length=128, blank=True, default="Die Linke")
+    reference_party_columns = models.JSONField("colonnes du parti de référence", default=list, blank=True)
+    social_label = models.CharField("indicateur social", max_length=128, blank=True, default="Bas revenus")
+    social_higher_is_poorer = models.BooleanField("plus haut = plus pauvre", default=True)
+    social_upload = models.JSONField(default=dict, blank=True, editable=False)  # never set (organizations only)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["city"]
+        verbose_name = "zones d'une ville sans GA"
+        verbose_name_plural = "zones des villes sans GA"
+        constraints = [models.UniqueConstraint(fields=["voter_list", "pack"], name="zone_city_unique_pack")]
+
+    def __str__(self) -> str:
+        return f"{self.city} ({self.voter_list})"
+
+
 class District(models.Model):
     """A polling station district (Wahlbezirk), imported from the official electoral map: not editable.
 
@@ -146,7 +177,11 @@ class District(models.Model):
     canvassing there reaches our voters (see `services/scoring.py`).
     """
 
-    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="districts")
+    # Owner: an organization, or a city without organization (`ZoneCity`), never both.
+    organization = models.ForeignKey(
+        Organization, null=True, blank=True, on_delete=models.CASCADE, related_name="districts"
+    )
+    zone_city = models.ForeignKey(ZoneCity, null=True, blank=True, on_delete=models.CASCADE, related_name="districts")
     code = models.CharField("numéro", max_length=32)
     name = models.CharField("nom", max_length=255)
     geometry = models.MultiPolygonField(srid=4326)
@@ -181,10 +216,22 @@ class District(models.Model):
         verbose_name = "bureau de vote"
         verbose_name_plural = "bureaux de vote"
         ordering = ["-score", "code"]
-        constraints = [models.UniqueConstraint(fields=["organization", "code"], name="district_unique_code")]
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="district_unique_code"),
+            models.UniqueConstraint(fields=["zone_city", "code"], name="district_unique_code_zone_city"),
+            models.CheckConstraint(
+                condition=models.Q(organization__isnull=False, zone_city__isnull=True)
+                | models.Q(organization__isnull=True, zone_city__isnull=False),
+                name="district_one_owner",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def owner(self) -> "Organization | ZoneCity":
+        return self.organization if self.organization_id else self.zone_city
 
 
 class DistrictImport(models.Model):
@@ -196,7 +243,12 @@ class DistrictImport(models.Model):
         DONE = "done", "Terminé"
         FAILED = "failed", "Échec"
 
-    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="district_imports")
+    organization = models.ForeignKey(
+        Organization, null=True, blank=True, on_delete=models.CASCADE, related_name="district_imports"
+    )
+    zone_city = models.ForeignKey(
+        ZoneCity, null=True, blank=True, on_delete=models.CASCADE, related_name="district_imports"
+    )
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     source = models.CharField(max_length=32)  # a city pack key (`services/packs.py`)
     status = models.CharField(max_length=16, choices=ImportStatus.choices, default=ImportStatus.PENDING)
@@ -207,6 +259,10 @@ class DistrictImport(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    @property
+    def owner(self) -> "Organization | ZoneCity":
+        return self.organization if self.organization_id else self.zone_city
 
 
 class CensusCell(models.Model):

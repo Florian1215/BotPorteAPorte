@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
 import type { VoterList } from "../api/types";
 import AddressImport from "../components/AddressImport";
+import ZoneCities from "../components/ZoneCities";
 import { Alert, Button, Card, EmptyState, Field, IconTile, inputClass, Loading, SectionTitle, Sheet } from "../components/ui";
 import { importDate, lecDate } from "../lib/format";
 
@@ -202,6 +203,9 @@ export function VoterListDetail() {
               ))}
             </Card>
           )}
+
+          <SectionTitle>Zones des villes sans GA</SectionTitle>
+          <ZoneCities voterList={list.id} />
 
           <SectionTitle>Informations</SectionTitle>
           <VoterListForm

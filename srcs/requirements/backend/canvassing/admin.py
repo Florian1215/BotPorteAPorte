@@ -5,7 +5,7 @@ from django.contrib import admin
 from django.contrib.gis.geos import Point
 from django.utils.html import format_html
 
-from .models import Address, District, Tour, TourStop, Visit
+from .models import Address, District, Tour, TourStop, Visit, ZoneCity
 from .services.geocoding import GeocodingUnavailable, geocode_address
 
 
@@ -64,8 +64,8 @@ class AddressAdmin(admin.ModelAdmin):
 class DistrictAdmin(admin.ModelAdmin):
     """Imported from the official electoral map (menu « Zones » of the app): read-only here."""
 
-    list_display = ["name", "code", "organization", "score", "election"]
-    list_filter = ["organization"]
+    list_display = ["name", "code", "organization", "zone_city", "score", "election"]
+    list_filter = ["organization", "zone_city"]
     search_fields = ["name", "code"]
     exclude = ["geometry", "geometry_simple", "label_point"]
 
@@ -96,3 +96,12 @@ class VisitAdmin(admin.ModelAdmin):
     list_display = ["address", "user", "result", "tour", "created_at"]
     list_filter = ["result"]
     raw_id_fields = ["address", "user", "tour", "stop"]
+
+
+@admin.register(ZoneCity)
+class ZoneCityAdmin(admin.ModelAdmin):
+    """Zones of a city without organization, imported from a LEC's page in the app."""
+
+    list_display = ["city", "voter_list", "pack", "created_at"]
+    list_filter = ["voter_list"]
+    readonly_fields = ["voter_list", "pack"]

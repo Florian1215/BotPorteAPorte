@@ -963,14 +963,16 @@ def run(key_: str) -> PackResult:
 def social_from_rent(organization) -> int:
     """German packs: the census mean net rent of each district as social indicator (the lower, the poorer)."""
     from ..models import District
+    from .owners import owner_column
 
+    column = owner_column(organization)  # an organization, or a city without organization
     with connection.cursor() as cursor:
         cursor.execute(
-            f"UPDATE {District._meta.db_table} SET social_value = rent_m2 WHERE organization_id = %s",
+            f"UPDATE {District._meta.db_table} SET social_value = rent_m2 WHERE {column} = %s",
             [organization.id],
         )
         cursor.execute(
-            f"SELECT COUNT(*) FROM {District._meta.db_table} WHERE organization_id = %s AND social_value IS NOT NULL",
+            f"SELECT COUNT(*) FROM {District._meta.db_table} WHERE {column} = %s AND social_value IS NOT NULL",
             [organization.id],
         )
         return cursor.fetchone()[0]

@@ -77,15 +77,19 @@ ADDRESS_IN_ORGANIZATION_SQL = """
 """
 
 
-def access_district_ids(user) -> dict[int, list[int]]:
-    """Polling districts of other organizations the member can canvass through their running temporary accesses:
-    those on the access's LEC that touch its zone, by organization (for the predefined tours)."""
+def access_districts(user) -> list[tuple[object, list[int]]]:
+    """Polling districts the member can canvass through their running temporary accesses, with their owner: those
+    on the access's LEC touching its zone, of other organizations or of cities without organization (`ZoneCity`),
+    for the predefined tours. [(owner, district ids)]."""
     from ..models import District
 
-    by_organization: dict[int, set[int]] = {}
+    owners: dict[tuple[str, int], object] = {}
+    ids: dict[tuple[str, int], set[int]] = {}
     for access in TemporaryAccess.active().filter(user=user):
         districts = (
-            District.objects.filter(organization__voter_list_id=access.voter_list_id)
+            District.objects.filter(
+                Q(organization__voter_list_id=access.voter_list_id) | Q(zone_city__voter_list_id=access.voter_list_id)
+            )
             .exclude(organization_id=user.organization_id)
             .filter(geometry__bboverlaps=Polygon.from_bbox(bbox_around([(access.lat, access.lon)], access.radius_km)))
             .alias(
@@ -96,8 +100,12 @@ def access_district_ids(user) -> dict[int, list[int]]:
                 )
             )
             .filter(near=True)
-            .values_list("organization_id", "id")
+            .select_related("organization", "zone_city")
+            .only("id", "organization", "zone_city")
         )
-        for organization_id, district_id in districts:
-            by_organization.setdefault(organization_id, set()).add(district_id)
-    return {organization_id: sorted(ids) for organization_id, ids in by_organization.items()}
+        for district in districts:
+            owner = district.owner
+            k = (type(owner).__name__, owner.id)
+            owners[k] = owner
+            ids.setdefault(k, set()).add(district.id)
+    return [(owners[k], sorted(ids[k])) for k in owners]

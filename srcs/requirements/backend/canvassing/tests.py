@@ -332,21 +332,21 @@ class DistrictInfoTests(TestCase):
         SocialArea.objects.create(source="t", code="b", name="B", geometry=MultiPolygon(square(0.005, 0, 0.005), srid=4326), low_income=0.1)
 
     def test_progress_of_the_current_election(self):
-        p = ds.progress(self.organization.id)[self.district.id]
+        p = ds.progress(self.organization)[self.district.id]
         self.assertEqual(
             p,
             {"total": 6, "to_visit": 4, "remaining": 5, "not_leafleted": 4, "leafleted": 1, "done": 1, "done_pct": 16.7},
         )
 
     def test_progress_of_an_old_election(self):
-        p = ds.progress(self.organization.id, election=self.old)[self.district.id]
+        p = ds.progress(self.organization, election=self.old)[self.district.id]
         self.assertEqual((p["total"], p["done"], p["leafleted"], p["done_pct"]), (7, 1, 1, 14.3))
 
     def test_a_new_election_starts_at_zero(self):
         from canvassing.models import Election
 
         new = Election.objects.create(name="Nouvelle élection")
-        p = ds.progress(self.organization.id, election=new)[self.district.id]
+        p = ds.progress(self.organization, election=new)[self.district.id]
         # The refusal of the old election stays out; the promise of the previous one must be asked again.
         self.assertEqual((p["total"], p["done"], p["leafleted"], p["done_pct"]), (6, 0, 0, 0))
 
@@ -360,7 +360,7 @@ class DistrictInfoTests(TestCase):
         self.assertEqual(ages["unknown"], 1)
 
     def test_age_criterion_is_the_lfi_vote_expected_from_the_ages(self):
-        stats = scoring.french_stats(self.organization.id)[self.district.id]
+        stats = scoring.french_stats(self.organization)[self.district.id]
         # 20 and 17 → 41 %, two 30 → 30 %, 50 → 28 %, 80 → 19 %; the one without birth year is left out.
         self.assertAlmostEqual(stats.age_lfi_vote, (0.41 * 2 + 0.30 * 2 + 0.28 + 0.19) / 6)
         scoring.rescore_organization(self.organization)
@@ -1232,3 +1232,44 @@ class TemporaryAccessTests(TestCase):
         self.assertEqual(len(response.json()["stops"]), 1)  # the Hamburg address
         body["area_id"] = far.id
         self.assertEqual(client.post("/api/tours/", body, content_type="application/json").status_code, 404)
+
+    def test_zones_of_a_city_without_organization(self):
+        """A site admin imports a city pack on a LEC (no organization there): the members with a temporary access
+        there get its zones for prepared tours."""
+        from unittest import mock
+
+        from django.contrib.gis.geos import MultiPolygon, Polygon
+        from django.test import Client
+
+        from canvassing.models import District, DistrictImport, ZoneCity
+        from canvassing.services import districts as ds
+        from canvassing.services.districts import DistrictRow
+        from canvassing.services.packs import LINKE, PackResult
+
+        square = MultiPolygon(Polygon.from_bbox((9.98, 53.54, 10.0, 53.56)), srid=4326)
+        rows = [DistrictRow(code="1", name="Neustadt", geometry=square, eligible=100, voters=70, valid=68, parties={"Die Linke": 10})]
+        client = Client()
+        client.force_login(self.admin)
+        with mock.patch("canvassing.services.districts.threading.Thread") as thread, mock.patch(
+            "canvassing.services.packs.run", return_value=PackResult(rows, {}, "Bundestag 2025", LINKE)
+        ), mock.patch("canvassing.services.districts.close_old_connections"):
+            response = client.post(f"/api/site/voter-lists/{self.hamburg_list.id}/zones/", {"pack": "hamburg_btw25"}, content_type="application/json")
+            self.assertEqual(response.status_code, 202, response.content)
+            ds._run(thread.call_args.kwargs["args"][0])  # the background import, run here
+        city = ZoneCity.objects.get()
+        self.assertEqual((city.city, city.voter_list), ("Hambourg", self.hamburg_list))
+        self.assertEqual(DistrictImport.objects.get().status, "done")
+        zone = District.objects.get(zone_city=city)
+        listed = client.get(f"/api/site/voter-lists/{self.hamburg_list.id}/zones/").json()["cities"]
+        self.assertEqual([(c["city"], c["n_districts"]) for c in listed], [("Hambourg", 1)])
+
+        client.force_login(self.member)
+        self.assertEqual(client.get("/api/areas/").json(), [])  # no access yet
+        client.force_login(self.admin)
+        self.grant(client)
+        client.force_login(self.member)
+        self.assertEqual([(a["id"], a["n_to_visit"]) for a in client.get("/api/areas/").json()], [(zone.id, 1)])
+
+        client.force_login(self.admin)
+        self.assertEqual(client.delete(f"/api/site/zone-cities/{city.id}/").status_code, 204)
+        self.assertFalse(District.objects.exists())

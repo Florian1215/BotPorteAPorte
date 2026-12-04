@@ -17,6 +17,8 @@ urlpatterns = [
     path("manage/districts/import/", views.DistrictImportView.as_view()),
     path("manage/districts/social/", views.SocialIndicatorView.as_view()),
     path("manage/score-weights/", views.ScoreWeightsView.as_view()),
+    path("site/voter-lists/<int:pk>/zones/", views.ZoneCityListView.as_view()),
+    path("site/zone-cities/<int:pk>/", views.ZoneCityDetailView.as_view()),
     path("site/elections/", views.SiteElectionListView.as_view()),
     path("site/elections/<int:pk>/", views.SiteElectionDetailView.as_view()),
     path("site/elections/<int:pk>/activate/", views.SiteElectionActivateView.as_view()),

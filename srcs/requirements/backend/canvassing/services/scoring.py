@@ -11,9 +11,8 @@ from typing import Callable
 from django.db import connection, transaction
 from django.utils import timezone
 
-from accounts.models import Organization
-
 from ..models import Address, District
+from .owners import owner_column, owner_districts
 
 
 @dataclass(frozen=True)
@@ -66,8 +65,9 @@ class FrenchStats:
     age_lfi_vote: float | None = None
 
 
-def french_stats(organization_id: int, district_ids: list[int] | None = None) -> dict[int, FrenchStats]:
-    """district id → French voters on the organization's list living there (active addresses), with their ages.
+def french_stats(owner, district_ids: list[int] | None = None) -> dict[int, FrenchStats]:
+    """district id → French voters on the list of the districts' owner (an organization or a city without one)
+    living there (active addresses), with their ages.
     The age is the one reached this year (birth year only)."""
     only = "AND d.id = ANY(%(districts)s)" if district_ids is not None else ""
     year = timezone.now().year
@@ -81,15 +81,15 @@ def french_stats(organization_id: int, district_ids: list[int] | None = None) ->
                    COUNT(a.id) FILTER (WHERE %(year)s - a.birth_year >= 65),
                    AVG({_age_rate_sql()}) FILTER (WHERE a.birth_year IS NOT NULL)
             FROM {District._meta.db_table} d
-            JOIN {Organization._meta.db_table} o ON o.id = d.organization_id
             LEFT JOIN {Address._meta.db_table} a
-              ON a.voter_list_id = o.voter_list_id AND a.disabled_at IS NULL AND ST_Contains(d.geometry, a.location)
+              ON a.voter_list_id = %(voter_list)s AND a.disabled_at IS NULL AND ST_Contains(d.geometry, a.location)
             CROSS JOIN LATERAL (SELECT %(year)s - a.birth_year AS age) ages
-            WHERE d.organization_id = %(organization)s {only}
+            WHERE d.{owner_column(owner)} = %(owner)s {only}
             GROUP BY d.id
             """,
             {
-                "organization": organization_id,
+                "owner": owner.id,
+                "voter_list": owner.voter_list_id,
                 "districts": list(district_ids) if district_ids is not None else None,
                 "year": year,
             },
@@ -197,12 +197,13 @@ def reference_votes(parties: dict, columns: list[str]) -> float | None:
 
 @transaction.atomic
 def rescore_organization(organization) -> int:
-    districts = list(District.objects.filter(organization=organization))
+    """Scores of the districts of an organization (or of a city without organization)."""
+    districts = list(owner_districts(organization))
     columns = organization.reference_party_columns or []
     if columns:  # the reference party can be changed after the import: its votes come from the parties
         for d in districts:
             d.reference_votes = reference_votes(d.parties or {}, columns)
-    stats = french_stats(organization.id)
+    stats = french_stats(organization)
     for d in districts:
         f = stats.get(d.id)
         d.n_french = f.count if f else 0

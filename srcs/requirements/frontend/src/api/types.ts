@@ -345,6 +345,19 @@ export type DistrictProgress = {
   done_pct: number;
 };
 
+/** Zones of a city without organization, imported on a LEC by a site admin (for temporary accesses there). */
+export type ZoneCity = {
+  id: number;
+  city: string;
+  pack: string;
+  pack_label: string;
+  /** "bureaux de vote", "quartiers"… */
+  level: string;
+  election: string;
+  n_districts: number;
+  import: DistrictImport | null;
+};
+
 export type CityPack = {
   key: string;
   city: string;

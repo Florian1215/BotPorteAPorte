@@ -23,6 +23,7 @@ from accounts.models import Organization
 
 from ..models import District, DistrictImport
 from . import scoring
+from .owners import owner_column, owner_districts, owner_filter
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +174,8 @@ def read_table(data: bytes, filename: str, sheet: str | None = None) -> tuple[pd
 
 @transaction.atomic
 def save_districts(organization, rows: list[DistrictRow], election: str, settings: ImportSettings | None = None) -> dict:
-    """Replace the districts of the organization, then add census figures and scores."""
+    """Replace the districts of the organization (or of a city without organization, `ZoneCity`), then add census
+    figures and scores."""
     if settings is not None:
         fields = []
         if settings.reference_party_columns:
@@ -186,11 +188,11 @@ def save_districts(organization, rows: list[DistrictRow], election: str, setting
             fields += ["social_label", "social_higher_is_poorer"]
         if fields:
             organization.save(update_fields=fields)
-    District.objects.filter(organization=organization).delete()
+    owner_districts(organization).delete()
     District.objects.bulk_create(
         [
             District(
-                organization=organization,
+                **owner_filter(organization),
                 code=r.code,
                 name=r.name[:255],
                 geometry=r.geometry,
@@ -214,7 +216,7 @@ def save_districts(organization, rows: list[DistrictRow], election: str, setting
                 geometry_simple = ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_SimplifyPreserveTopology(geometry, 0.00003)), 3)),
                 label_point = ST_PointOnSurface(geometry),
                 area_km2 = ST_Area(geometry::geography) / 1e6
-            WHERE organization_id = %s
+            WHERE {owner_column(organization)} = %s
             """,
             [organization.id],
         )
@@ -250,7 +252,7 @@ def add_census(organization) -> int:
                        SUM(c.dwellings) FILTER (WHERE c.rent_m2 IS NOT NULL AND c.dwellings > 0) AS rent_dwellings
                 FROM {table} d
                 JOIN canvassing_censuscell c ON ST_Contains(d.geometry, c.point)
-                WHERE d.organization_id = %s
+                WHERE d.{owner_column(organization)} = %s
                 GROUP BY d.id
             ) AS a
             WHERE d.id = a.id
@@ -260,7 +262,10 @@ def add_census(organization) -> int:
         n = cursor.rowcount
         if n:
             # Census loaded for this area: districts without any populated cell (parks, industry) have nobody.
-            cursor.execute(f"UPDATE {table} SET population = 0 WHERE organization_id = %s AND population IS NULL", [organization.id])
+            cursor.execute(
+                f"UPDATE {table} SET population = 0 WHERE {owner_column(organization)} = %s AND population IS NULL",
+                [organization.id],
+            )
     return n
 
 
@@ -276,12 +281,14 @@ def add_social(organization) -> int:
 
     table = District._meta.db_table
     social = SocialArea._meta.db_table
-    own = SocialArea.objects.filter(organization=organization).exists()
+    # Own areas: organizations only (AI import); a city without organization uses the shared ones.
+    own = isinstance(organization, Organization) and SocialArea.objects.filter(organization=organization).exists()
     params = {"organization": organization.id}
+    column = owner_column(organization)
     # Only the organization's areas if it has some (another indicator: never mixed with the shared ones).
     areas = "s.organization_id = %(organization)s" if own else "s.organization_id IS NULL"
     with connection.cursor() as cursor:
-        cursor.execute(f"UPDATE {table} SET social_value = NULL WHERE organization_id = %(organization)s", params)
+        cursor.execute(f"UPDATE {table} SET social_value = NULL WHERE {column} = %(organization)s", params)
         cursor.execute(
             f"""
             UPDATE {table} AS d SET social_value = a.value
@@ -290,7 +297,7 @@ def add_social(organization) -> int:
                 FROM {table} d
                 JOIN {CensusCell._meta.db_table} c ON ST_Contains(d.geometry, c.point)
                 JOIN {social} s ON s.low_income IS NOT NULL AND {areas} AND ST_Contains(s.geometry, c.point)
-                WHERE d.organization_id = %(organization)s
+                WHERE d.{column} = %(organization)s
                 GROUP BY d.id
             ) AS a
             WHERE d.id = a.id
@@ -307,7 +314,7 @@ def add_social(organization) -> int:
                          / NULLIF(SUM(ST_Area(ST_Intersection(d.geometry, s.geometry))), 0) AS value
                 FROM {table} d
                 JOIN {social} s ON s.low_income IS NOT NULL AND {areas} AND ST_Intersects(d.geometry, s.geometry)
-                WHERE d.organization_id = %(organization)s AND d.social_value IS NULL
+                WHERE d.{column} = %(organization)s AND d.social_value IS NULL
                 GROUP BY d.id
             ) AS a
             WHERE d.id = a.id
@@ -320,8 +327,9 @@ def add_social(organization) -> int:
 # --------------------------------------------------------------------------- progress
 
 
-def progress(organization_id: int, district_ids: list[int] | None = None, election=None) -> dict[int, dict]:
-    """Per district, the organization's addresses (= French voters on the list) inside, for one election
+def progress(owner, district_ids: list[int] | None = None, election=None) -> dict[int, dict]:
+    """Per district of `owner` (an organization, or a city without organization), the addresses of its voter list
+    (= French voters) inside, for one election
     (default: the current one). Only the visits of that election count: a new election starts at 0 %.
 
     - `total`: the addresses concerned by this election. Not counted: people who asked not to be disturbed and
@@ -335,8 +343,11 @@ def progress(organization_id: int, district_ids: list[int] | None = None, electi
 
     if election is None:
         election = Election.current()
+    if owner is None or owner.voter_list_id is None:
+        return {}
     params: dict = {
-        "organization": organization_id,
+        "owner": owner.id,
+        "voter_list": owner.voter_list_id,
         "to_visit": Status.TO_VISIT,
         "retry": VisitResult.ADDRESS_TO_RETRY,
         "inaccessible": AbsentDetail.MAILBOX_INACCESSIBLE,
@@ -360,9 +371,8 @@ def progress(organization_id: int, district_ids: list[int] | None = None, electi
                    COUNT(a.id) FILTER (WHERE f.done),
                    COUNT(a.id) FILTER (WHERE NOT f.done AND NOT f.carried AND f.leafleted)
             FROM {District._meta.db_table} d
-            JOIN {Organization._meta.db_table} o ON o.id = d.organization_id
             JOIN {Address._meta.db_table} a
-              ON a.voter_list_id = o.voter_list_id AND a.disabled_at IS NULL AND ST_Contains(d.geometry, a.location)
+              ON a.voter_list_id = %(voter_list)s AND a.disabled_at IS NULL AND ST_Contains(d.geometry, a.location)
             CROSS JOIN LATERAL (
                 SELECT
                     EXISTS (SELECT 1 FROM {visits} v WHERE v.address_id = a.id AND v.result <> %(retry)s {in_election}) AS done,
@@ -378,7 +388,7 @@ def progress(organization_id: int, district_ids: list[int] | None = None, electi
                         AND NOT EXISTS (SELECT 1 FROM {visits} v WHERE v.address_id = a.id {in_election})
                     ) AS carried
             ) f
-            WHERE d.organization_id = %(organization)s {only}
+            WHERE d.{owner_column(owner)} = %(owner)s {only}
             GROUP BY d.id
             """,
             params,
@@ -423,7 +433,7 @@ def age_pyramid(district: District) -> dict:
 
     year = timezone.localdate().year
     counts = dict(
-        Address.objects.filter(voter_list_id=district.organization.voter_list_id, location__within=district.geometry)
+        Address.objects.filter(voter_list_id=district.owner.voter_list_id, location__within=district.geometry)
         .values_list("birth_year")
         .annotate(n=Count("id"))
         .order_by()
@@ -536,12 +546,12 @@ def _run(job_id: int) -> None:
     from . import packs, social
 
     close_old_connections()
-    job = DistrictImport.objects.select_related("organization").get(pk=job_id)
+    job = DistrictImport.objects.select_related("organization", "zone_city").get(pk=job_id)
     try:
         result = packs.run(job.source)
         report = result.report
-        report.update(save_districts(job.organization, result.rows, result.election, result.settings))
-        organization = job.organization
+        organization = job.owner  # or a city without organization
+        report.update(save_districts(organization, result.rows, result.election, result.settings))
         n_uploaded = social.apply_saved(organization)
         if n_uploaded is not None:  # the social indicator uploaded by the responsables wins
             report["n_with_social"] = n_uploaded

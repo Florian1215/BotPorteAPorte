@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from accounts.models import Role, User
 from accounts.permissions import IsCanvasser, IsSiteAdmin
 
-from .models import SUCCESS_RESULTS, Address, District, DistrictImport, Election, Status, Tour, Visit, VisitResult
+from .models import SUCCESS_RESULTS, Address, District, DistrictImport, Election, Status, Tour, Visit, VisitResult, ZoneCity
 from .serializers import (
     CreateTourSerializer,
     NearbySerializer,
@@ -33,7 +33,7 @@ from .services import districts as district_service
 from .services import elections as election_service
 from .services import scoring
 from .services import social as social_service
-from .services.scope import access_district_ids, organization_addresses, user_addresses
+from .services.scope import access_districts, organization_addresses, user_addresses
 from .services import tours as tour_service
 from .services.geo import bbox_around
 
@@ -73,7 +73,7 @@ class TourListView(CanvasserView):
             area = get_object_or_404(District, pk=data["area_id"])
             # Their organization's zones, or those of the city of a running temporary access.
             if area.organization_id != request.user.organization_id and area.id not in {
-                pk for ids in access_district_ids(request.user).values() for pk in ids
+                pk for _, ids in access_districts(request.user) for pk in ids
             }:
                 raise Http404
             tour = tour_service.prepare_predefined_tour(request.user, area, data["start"])
@@ -184,10 +184,9 @@ class AreaListView(CanvasserView):
     """
 
     def get(self, request):
-        organization_id = request.user.organization_id
-        progress = district_service.progress(organization_id)
-        for other_id, district_ids in access_district_ids(request.user).items():
-            progress.update(district_service.progress(other_id, district_ids))
+        progress = district_service.progress(request.user.organization)
+        for owner, district_ids in access_districts(request.user):
+            progress.update(district_service.progress(owner, district_ids))
         candidates = [pk for pk, p in progress.items() if p["to_visit"] > 0]
         queryset = District.objects.filter(id__in=candidates)
         position = point_param(request)
@@ -253,7 +252,7 @@ class ManageDistrictListView(DistrictManagerView):
     def get(self, request):
         organization = self.organization
         election = Election.current()
-        progress = district_service.progress(organization.id, election=election)
+        progress = district_service.progress(organization, election=election)
         districts = with_outline(District.objects.filter(organization=organization))
         first = District.objects.filter(organization=organization).only("election").first()
         return Response(
@@ -283,7 +282,7 @@ class ManageDistrictDetailView(DistrictManagerView):
     def get(self, request, pk):
         district = get_object_or_404(District, pk=pk, organization_id=request.user.organization_id)
         election = Election.current()
-        progress = district_service.progress(district.organization_id, [district.id], election=election).get(
+        progress = district_service.progress(district.owner, [district.id], election=election).get(
             district.id, district_service.EMPTY_PROGRESS
         )
         return Response({**district_detail(district, progress), **progress_election(election)})
@@ -321,7 +320,7 @@ def district_detail(d: District, progress: dict) -> dict:
 
     parties = sorted(d.parties.items(), key=lambda kv: -kv[1])
     # Same figures as in the score: the French voters of the list (density, ages), never the city's population.
-    french = scoring.french_stats(d.organization_id, [d.id]).get(d.id)
+    french = scoring.french_stats(d.owner, [d.id]).get(d.id)
     density = (french.count if french else 0) / d.area_km2 if d.area_km2 else None
     return {
         **district_to_dict(d, done_pct=progress["done_pct"]),
@@ -329,8 +328,8 @@ def district_detail(d: District, progress: dict) -> dict:
         "eligible": d.eligible,
         "voters": d.voters,
         "valid": d.valid,
-        "reference_party": d.organization.reference_party,
-        "reference_party_columns": d.organization.reference_party_columns or [],
+        "reference_party": d.owner.reference_party,
+        "reference_party_columns": d.owner.reference_party_columns or [],
         "reference_votes": d.reference_votes,
         "reference_pct": pct(d.reference_votes, d.valid),
         "turnout_pct": pct(d.voters, d.eligible),
@@ -340,11 +339,11 @@ def district_detail(d: District, progress: dict) -> dict:
         "share_18_29": french.share_18_29 if french else None,
         "share_65_plus": french.share_65_plus if french else None,
         "age_lfi_vote": french.age_lfi_vote if french else None,
-        "social_label": d.organization.social_label,
+        "social_label": d.owner.social_label,
         "social_value": d.social_value,
         "score_parts": [
             {"key": c.key, "label": c.label, **(d.score_parts.get(c.key) or {"value": None, "rank": None, "weight": 0})}
-            for c in scoring.criteria_for(d.organization)
+            for c in scoring.criteria_for(d.owner)
         ],
         "progress": progress,
         "ages": district_service.age_pyramid(d),
@@ -355,7 +354,10 @@ STALE_IMPORT = timedelta(minutes=30)
 
 
 def last_import(organization) -> DistrictImport | None:
-    job = DistrictImport.objects.filter(organization=organization).first()
+    """Last zones import of an organization (or of a city without organization)."""
+    from .services.owners import owner_filter
+
+    job = DistrictImport.objects.filter(**owner_filter(organization)).first()
     if job and job.status == DistrictImport.ImportStatus.RUNNING and timezone.now() - job.created_at > STALE_IMPORT:
         job.status = DistrictImport.ImportStatus.FAILED
         job.message = "L'import a été interrompu (redémarrage du serveur ?). Relance-le."
@@ -712,3 +714,66 @@ class SiteElectionActivateView(APIView):
         election = get_object_or_404(Election, pk=pk)
         reset = election_service.set_current(election)
         return Response({**election_to_dict(election, election.visits.count()), "reset": reset})
+
+
+# --------------------------------------------------------------------------- zones of cities without organization
+
+
+def zone_city_to_dict(city: ZoneCity) -> dict:
+    first = city.districts.only("election").first()
+    pack = packs.PACKS.get(city.pack)
+    return {
+        "id": city.id,
+        "city": city.city,
+        "pack": city.pack,
+        "pack_label": pack.to_dict()["label"] if pack else city.pack,
+        "level": pack.level if pack else "",
+        "election": first.election if first else "",
+        "n_districts": city.districts.count(),
+        "import": import_to_dict(last_import(city)),
+    }
+
+
+class ZoneCityListView(APIView):
+    """Site admins: zones of cities without organization on a LEC (for the temporary accesses there).
+    GET: those cities and the packs; POST {pack}: import (or re-import) a city pack on the LEC."""
+
+    permission_classes = [IsSiteAdmin]
+
+    def get(self, request, pk):
+        from accounts.models import VoterList
+
+        voter_list = get_object_or_404(VoterList, pk=pk)
+        return Response(
+            {
+                "cities": [zone_city_to_dict(c) for c in voter_list.zone_cities.all()],
+                "packs": sorted((p.to_dict() for p in packs.PACKS.values()), key=lambda p: p["city"]),
+            }
+        )
+
+    def post(self, request, pk):
+        from accounts.models import VoterList
+
+        voter_list = get_object_or_404(VoterList, pk=pk)
+        pack = packs.PACKS.get(request.data.get("pack") or "")
+        if pack is None:
+            return error("Pack inconnu.")
+        city, _ = ZoneCity.objects.get_or_create(
+            voter_list=voter_list,
+            pack=pack.key,
+            defaults={"city": pack.city, "city_lat": pack.lat, "city_lon": pack.lon, "country_code": pack.country},
+        )
+        running = last_import(city)
+        if running and running.status == DistrictImport.ImportStatus.RUNNING:
+            return error("Un import est déjà en cours pour cette ville.", status.HTTP_409_CONFLICT)
+        job = DistrictImport.objects.create(zone_city=city, user=request.user, source=pack.key)
+        district_service.start_import(job)
+        return Response(zone_city_to_dict(city), status=status.HTTP_202_ACCEPTED)
+
+
+class ZoneCityDetailView(APIView):
+    permission_classes = [IsSiteAdmin]
+
+    def delete(self, request, pk):
+        get_object_or_404(ZoneCity, pk=pk).delete()  # its districts with it (the tours keep their stops)
+        return Response(status=status.HTTP_204_NO_CONTENT)

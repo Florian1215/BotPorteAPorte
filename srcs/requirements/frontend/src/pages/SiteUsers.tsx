@@ -4,14 +4,14 @@ import { Circle } from "react-leaflet";
 import { Link, useParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
-import type { CityFields, SiteUser, TemporaryAccess, VoterListChoiceItem, ZoneVoterList } from "../api/types";
+import type { CityFields, Role, SiteUser, TemporaryAccess, VoterListChoiceItem, ZoneVoterList } from "../api/types";
 import CityPicker from "../components/CityPicker";
 import { FitBounds, MapLayers } from "../components/map";
 import { OrgLogo } from "../components/organization";
 import { Alert, Button, Card, Chips, DateInput, EmptyState, Field, inputClass, Loading, SectionTitle, Sheet, Spinner } from "../components/ui";
 import { accessEnd, lecDate, period, todayIso } from "../lib/format";
 import { useAuth } from "../context/AuthContext";
-import { RoleBadge } from "./Members";
+import { RoleBadge, RoleMenu } from "./Members";
 
 const fr = (n: number) => n.toLocaleString("fr");
 const RADII_KM = [2, 5, 10, 20, 30, 50];
@@ -54,7 +54,13 @@ export default function SiteUsers() {
       {data && data.users.length > 0 && (
         <div className="-mx-1 divide-y divide-zinc-950/[0.06]">
           {data.users.map((u) => (
-            <UserRow key={u.id} user={u} isMe={u.id === me?.id} />
+            <UserRow
+              key={u.id}
+              user={u}
+              isMe={u.id === me?.id}
+              myRole={me?.role ?? "admin"}
+              onChange={(changed) => setData((d) => d && { ...d, users: d.users.map((x) => (x.id === changed.id ? changed : x)) })}
+            />
           ))}
         </div>
       )}
@@ -68,62 +74,65 @@ export default function SiteUsers() {
 }
 
 /** Same row as the members list, plus the user's organization. Tap: their temporary accesses. */
-function UserRow({ user: u, isMe }: { user: SiteUser; isMe: boolean }) {
+function UserRow({ user: u, isMe, myRole, onChange }: { user: SiteUser; isMe: boolean; myRole: Role; onChange: (u: SiteUser) => void }) {
   const suspended = !u.is_approved && u.suspended_at !== null;
   const pending = !u.is_approved && u.suspended_at === null && u.role !== "admin";
   const expired = u.access_until !== null && new Date(u.access_until) <= new Date();
 
   return (
-    <Link to={`/users/${u.id}`} className="flex items-center gap-3 rounded-xl px-1 py-3 hover:bg-zinc-50 active:bg-zinc-100">
-      <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
-          {(u.first_name || u.email).trim().charAt(0).toUpperCase()}
-        </span>
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
-          {displayName(u)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
-        </p>
-        <p className="truncate text-sm text-zinc-500">
-          {suspended ? (
-            <span className="font-medium text-zinc-500">
-              <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
-              Accès suspendu
-            </span>
-          ) : u.access_until ? (
-            <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
-              <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
-              {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(u.access_until)}`}
-            </span>
-          ) : (
-            <>
-              {u.email}
-              {pending ? (
-                <span className="text-amber-600"> · à valider</span>
-              ) : (
-                !u.last_login && <span className="text-amber-600"> · jamais connecté·e</span>
-              )}
-            </>
-          )}
-        </p>
-        <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-zinc-600">
-          {u.organization_name ? (
-            <>
-              <OrgLogo organization={{ name: u.organization_name, logo_url: u.organization_logo_url }} className="size-4 text-[9px]" round />
-              <span className="truncate font-medium">{u.organization_name}</span>
-            </>
-          ) : (
-            <span className="text-zinc-400">Aucune organisation</span>
-          )}
-          {u.n_accesses > 0 && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-1.5 py-px font-semibold text-sky-700">
-              <MapPinned className="size-3" /> {u.n_accesses} accès temporaire{u.n_accesses > 1 ? "s" : ""}
-            </span>
-          )}
-        </p>
-      </div>
-      <RoleBadge role={u.role} />
-    </Link>
+    <div className="flex items-center gap-3 px-1 py-3">
+      <Link to={`/users/${u.id}`} className="-my-1.5 flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1.5 hover:bg-zinc-50 active:bg-zinc-100">
+        <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
+            {(u.first_name || u.email).trim().charAt(0).toUpperCase()}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
+            {displayName(u)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
+          </p>
+          <p className="truncate text-sm text-zinc-500">
+            {suspended ? (
+              <span className="font-medium text-zinc-500">
+                <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
+                Accès suspendu
+              </span>
+            ) : u.access_until ? (
+              <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
+                <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
+                {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(u.access_until)}`}
+              </span>
+            ) : (
+              <>
+                {u.email}
+                {pending ? (
+                  <span className="text-amber-600"> · à valider</span>
+                ) : (
+                  !u.last_login && <span className="text-amber-600"> · jamais connecté·e</span>
+                )}
+              </>
+            )}
+          </p>
+          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-zinc-600">
+            {u.organization_name ? (
+              <>
+                <OrgLogo organization={{ name: u.organization_name, logo_url: u.organization_logo_url }} className="size-4 text-[9px]" round />
+                <span className="truncate font-medium">{u.organization_name}</span>
+              </>
+            ) : (
+              <span className="text-zinc-400">Aucune organisation</span>
+            )}
+            {u.n_accesses > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-1.5 py-px font-semibold text-sky-700">
+                <MapPinned className="size-3" /> {u.n_accesses} accès temporaire{u.n_accesses > 1 ? "s" : ""}
+              </span>
+            )}
+          </p>
+        </div>
+      </Link>
+      {/* Same menu as the members list: role, permanent access, suspend / reactivate. */}
+      <RoleMenu member={u} isMe={isMe} myRole={myRole} onChange={(m) => onChange({ ...u, ...m })} />
+    </div>
   );
 }
 

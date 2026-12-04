@@ -195,6 +195,48 @@ function PendingCard({ member, onApproved, onRefused }: { member: Member; onAppr
 
 /** A member: tap the role label to change their rights (or suspend them). */
 function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: boolean; myRole: Role; onChange: (m: Member) => void }) {
+  const suspended = !member.is_approved && member.suspended_at !== null;
+  const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
+
+  return (
+    <div className="flex items-center gap-3 px-1 py-3">
+      <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
+        <Avatar member={member} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
+          {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
+        </p>
+        <p className="truncate text-sm text-zinc-500">
+          {suspended ? (
+            <span className="font-medium text-zinc-500">
+              <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
+              Accès suspendu
+            </span>
+          ) : member.access_until ? (
+            <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
+              <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
+              {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
+            </span>
+          ) : (
+            <>
+              {member.email}
+              {!member.last_login && <span className="text-amber-600"> · jamais connecté·e</span>}
+            </>
+          )}
+        </p>
+      </div>
+
+      <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
+    </div>
+  );
+}
+
+/**
+ * The member's role label; tap it to change their rights, make a temporary access permanent or suspend them
+ * (a suspended member: "Réactiver" instead). Used by the members list and the site admins' users list.
+ */
+export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; isMe: boolean; myRole: Role; onChange: (m: Member) => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmSuspend, setConfirmSuspend] = useState(false);
@@ -205,7 +247,6 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
   const [pos, setPos] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
   const editable = !isMe && RANK[member.role] <= RANK[myRole];
   const suspended = !member.is_approved && member.suspended_at !== null;
-  const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
 
   // Open below the label, or above it when there isn't enough room below in the viewport.
   useLayoutEffect(() => {
@@ -254,41 +295,15 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
   };
 
   return (
-    <div className="flex items-center gap-3 px-1 py-3">
-      <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
-        <Avatar member={member} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
-          {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
-        </p>
-        <p className="truncate text-sm text-zinc-500">
-          {suspended ? (
-            <span className="font-medium text-zinc-500">
-              <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
-              Accès suspendu
-            </span>
-          ) : member.access_until ? (
-            <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
-              <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
-              {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
-            </span>
-          ) : (
-            <>
-              {member.email}
-              {!member.last_login && <span className="text-amber-600"> · jamais connecté·e</span>}
-            </>
-          )}
-        </p>
-        {suspended && error && <p className="text-xs text-red-600">{error}</p>}
-      </div>
-
-      <div ref={menu} className="relative shrink-0">
+    <div ref={menu} className="relative shrink-0">
         {suspended ? (
           editable && (
-            <Button variant="secondary" size="sm" icon={PlayCircle} loading={busy === "reactivate"} onClick={() => patch({ is_approved: true }, "reactivate")}>
-              Réactiver
-            </Button>
+            <>
+              <Button variant="secondary" size="sm" icon={PlayCircle} loading={busy === "reactivate"} onClick={() => patch({ is_approved: true }, "reactivate")}>
+                Réactiver
+              </Button>
+              {error && <p className="absolute top-full right-0 mt-1 w-48 text-right text-xs text-red-600">{error}</p>}
+            </>
           )
         ) : editable ? (
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu" className="rounded-full active:opacity-80">
@@ -366,7 +381,6 @@ function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: b
           document.body,
         )}
       </div>
-    </div>
   );
 }
 

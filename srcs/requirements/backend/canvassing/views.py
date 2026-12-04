@@ -32,7 +32,7 @@ from .services import districts as district_service
 from .services import elections as election_service
 from .services import scoring
 from .services import social as social_service
-from .services.scope import organization_addresses
+from .services.scope import organization_addresses, user_addresses
 from .services import tours as tour_service
 from .services.geo import bbox_around
 
@@ -446,7 +446,7 @@ class NearbyAddressesView(CanvasserView):
         lat, lon, radius_km = (serializer.validated_data[k] for k in ("lat", "lon", "radius_km"))
         bbox = Polygon.from_bbox(bbox_around([(lat, lon)], radius_km))
         qs = (
-            organization_addresses(request.user.organization)
+            user_addresses(request.user)
             .filter(status=Status.TO_VISIT, location__within=bbox)
             .alias(
                 near=RawSQL(

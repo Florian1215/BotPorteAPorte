@@ -1,4 +1,4 @@
-import { ChartColumn, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
+import { CalendarClock, ChartColumn, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CircleMarker } from "react-leaflet";
 import { Link, Navigate } from "react-router-dom";
@@ -12,6 +12,7 @@ import { useAuth } from "../context/AuthContext";
 import { useGeo } from "../hooks/useGeolocation";
 import { RESULTS } from "../lib/constants";
 import { usePendingMembers } from "../hooks/usePendingCount";
+import { accessEnd, period } from "../lib/format";
 
 const SHORTCUTS = [
   { to: "/nearby", icon: MapPinned, label: "Alentours" },
@@ -111,6 +112,24 @@ export default function Home() {
           </Link>
         )}
 
+
+        {user.temporary_accesses.map((access) => (
+          <div key={access.id} className="flex items-start gap-3 rounded-2xl bg-sky-50 p-3 text-sm text-sky-950 ring-1 ring-sky-200/70">
+            <CalendarClock className="mt-0.5 size-[18px] shrink-0 text-sky-600" />
+            <p className="min-w-0">
+              {access.status === "active" ? (
+                <>
+                  Accès temporaire à <span className="font-semibold">{access.place}</span> ({access.radius_km} km) jusqu'au {accessEnd(access.ends_at)} :
+                  ses adresses sont dans tes tournées libres.
+                </>
+              ) : (
+                <>
+                  Accès temporaire à <span className="font-semibold">{access.place}</span> ({access.radius_km} km) {period(access)}.
+                </>
+              )}
+            </p>
+          </div>
+        ))}
 
         <div className="grid grid-cols-2 gap-2">
           <TourCard to="/tours/new/free" icon={Route} title="Tournée libre" />

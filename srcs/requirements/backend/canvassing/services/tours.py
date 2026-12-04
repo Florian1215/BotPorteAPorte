@@ -31,7 +31,7 @@ from canvassing.models import (
 
 from . import routing
 from .geo import LatLon, bbox_around, haversine_matrix
-from .scope import organization_addresses
+from .scope import user_addresses
 from .tsp import solve_open_path
 
 
@@ -52,8 +52,9 @@ def _linestring(points: list[LatLon]) -> LineString:
 
 
 def _to_visit(user):
-    """Addresses free for a tour: the organization's (its voter list, around its city) still to visit."""
-    return organization_addresses(user.organization).filter(status=Status.TO_VISIT)
+    """Addresses free for a tour: the organization's (its voter list, around its city) still to visit, and those of
+    the member's running temporary accesses."""
+    return user_addresses(user).filter(status=Status.TO_VISIT)
 
 
 # --------------------------------------------------------------------------- housekeeping

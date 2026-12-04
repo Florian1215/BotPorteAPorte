@@ -1,4 +1,4 @@
-import { Building2, ChevronRight, FileSpreadsheet, Globe, House, LandPlot, LogOut, type LucideIcon, Menu, Settings, ShieldCheck, Trophy, UserCheck, Users, X } from "lucide-react";
+import { Building2, ChevronRight, FileSpreadsheet, Globe, House, LandPlot, LogOut, type LucideIcon, Menu, Settings, ShieldCheck, Trophy, UserCheck, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -114,6 +114,7 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
     user?.can_manage_organization && { to: "/organization", icon: Building2, label: "Mon organisation" },
     user?.organization && (user.can_manage_organization || user.is_site_admin) && { to: "/areas", icon: LandPlot, label: "Zones" },
     user?.is_site_admin && { to: "/organizations", icon: Globe, label: "Toutes les organisations" },
+    user?.is_site_admin && { to: "/users", icon: UsersRound, label: "Utilisateurs" },
     user?.is_site_admin && { to: "/lec", icon: FileSpreadsheet, label: "LEC" },
     user?.is_site_admin && { to: "/site-admin", icon: ShieldCheck, label: "Admin" },
     user?.is_staff && { to: "/admin/", icon: Settings, label: "Django", external: true },
@@ -153,7 +154,7 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
           ))}
           {management.length > 0 && <li className="px-3 pt-5 pb-1.5 text-xs font-semibold text-zinc-400">Gestion</li>}
           {management.map((item) => (
-            <MenuLink key={item.to + item.label} item={item} active={pathname === item.to} onClick={onClose} />
+            <MenuLink key={item.to + item.label} item={item} active={pathname === item.to || (item.to === "/users" && pathname.startsWith("/users/"))} onClick={onClose} />
           ))}
         </ul>
 

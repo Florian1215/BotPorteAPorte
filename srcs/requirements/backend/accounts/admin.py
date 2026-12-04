@@ -1,6 +1,6 @@
 from django.contrib import admin, messages
 
-from .models import LoginCode, Organization, User, VoterList
+from .models import LoginCode, Organization, TemporaryAccess, User, VoterList
 
 
 @admin.register(VoterList)
@@ -58,3 +58,11 @@ class LoginCodeAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(TemporaryAccess)
+class TemporaryAccessAdmin(admin.ModelAdmin):
+    list_display = ["user", "place", "radius_km", "voter_list", "starts_on", "ends_on", "created_by"]
+    list_select_related = ["user", "voter_list", "created_by"]
+    search_fields = ["user__email", "user__first_name", "user__last_name", "place"]
+    raw_id_fields = ["user", "created_by"]

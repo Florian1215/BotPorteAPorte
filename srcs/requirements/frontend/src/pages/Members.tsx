@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import type { Member, OrganizationAdmin, Role } from "../api/types";
-import { Alert, Button, EmptyState, inputClass, Loading, SectionTitle, Sheet, Spinner } from "../components/ui";
+import { Alert, Button, DateInput, EmptyState, inputClass, Loading, SectionTitle, Sheet, Spinner } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { notifyPendingChanged } from "../hooks/usePendingCount";
 import { ROLE_LABEL, ROLES } from "../lib/constants";
@@ -432,15 +432,7 @@ function AddMember({
           </span>
         </label>
         {oneDay && (
-          <input
-            type="date"
-            className={inputClass}
-            value={day}
-            min={todayIso()}
-            onChange={(e) => setDay(e.target.value)}
-            aria-label="Jour de l'accès"
-            required
-          />
+          <DateInput value={day} min={todayIso()} onChange={setDay} aria-label="Jour de l'accès" required />
         )}
       </div>
       {roles.length > 1 && (

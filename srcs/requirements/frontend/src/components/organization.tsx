@@ -5,14 +5,24 @@ import { api } from "../api/client";
 import type { Organization } from "../api/types";
 import { Field, inputClass } from "./ui";
 
-/** Organization logo, or its initial on a brand-colored disc when it has none. */
-export function OrgLogo({ organization, className = "size-10" }: { organization: Pick<Organization, "name" | "logo_url"> | null; className?: string }) {
+/** Organization logo, or its initial on a brand-colored disc when it has none.
+ * `round`: just a circle (no frame around the logo), for small inline logos. */
+export function OrgLogo({
+  organization,
+  className = "size-10",
+  round = false,
+}: {
+  organization: Pick<Organization, "name" | "logo_url"> | null;
+  className?: string;
+  round?: boolean;
+}) {
   if (organization?.logo_url) {
-    return <img src={organization.logo_url} alt="" className={`${className} shrink-0 rounded-xl bg-white object-contain p-0.5 ring-1 ring-zinc-950/10`} />;
+    const frame = round ? "rounded-full object-cover" : "rounded-xl bg-white object-contain p-0.5 ring-1 ring-zinc-950/10";
+    return <img src={organization.logo_url} alt="" className={`${className} shrink-0 ${frame}`} />;
   }
   return (
     <span
-      className={`${className} flex shrink-0 items-center justify-center rounded-xl bg-brand-600 font-semibold text-white`}
+      className={`${className} flex shrink-0 items-center justify-center ${round ? "rounded-full" : "rounded-xl"} bg-brand-600 font-semibold text-white`}
       aria-hidden
     >
       {organization?.name.trim().charAt(0).toUpperCase() || <DoorOpen className="size-1/2" />}

@@ -3,12 +3,15 @@
 Several organizations can share one list (e.g. Berlin and Leipzig, both on the Berlin consulate's list): the
 addresses and their visits are shared, and each organization only sees the ones within `radius_km` of its city,
 or, without a radius, the ones inside its city's boundary (`city_boundary`).
+
+A member can also get a temporary access to a zone elsewhere (`TemporaryAccess`, given by a site admin): during
+it, `user_addresses` adds that zone's addresses to their organization's.
 """
 from django.contrib.gis.geos import Polygon
-from django.db.models import BooleanField, QuerySet
+from django.db.models import BooleanField, Q, QuerySet
 from django.db.models.expressions import RawSQL
 
-from accounts.models import Organization
+from accounts.models import Organization, TemporaryAccess
 
 from ..models import Address
 from .geo import bbox_around
@@ -26,18 +29,41 @@ def organization_addresses(organization: Organization | None, queryset: QuerySet
         if organization.city_boundary is None:
             return queryset.none()
         return queryset.filter(location__within=organization.city_boundary)
-    center = (organization.city_lat, organization.city_lon)
+    return within_radius(queryset, organization.city_lat, organization.city_lon, organization.radius_km)
+
+
+def within_radius(queryset: QuerySet, lat: float, lon: float, radius_km: float) -> QuerySet:
+    """Addresses of `queryset` less than `radius_km` from (lat, lon)."""
     return (
-        queryset.filter(location__within=Polygon.from_bbox(bbox_around([center], organization.radius_km)))
+        queryset.filter(location__within=Polygon.from_bbox(bbox_around([(lat, lon)], radius_km)))
         .alias(
             in_radius=RawSQL(
                 "ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s)",
-                (organization.city_lon, organization.city_lat, organization.radius_km * 1000),
+                (lon, lat, radius_km * 1000),
                 output_field=BooleanField(),
             )
         )
         .filter(in_radius=True)
     )
+
+
+def access_addresses(access: TemporaryAccess, queryset: QuerySet | None = None) -> QuerySet:
+    """Addresses of a temporary access's zone."""
+    queryset = Address.objects.all() if queryset is None else queryset
+    return within_radius(queryset.filter(voter_list_id=access.voter_list_id), access.lat, access.lon, access.radius_km)
+
+
+def user_addresses(user, queryset: QuerySet | None = None) -> QuerySet:
+    """Addresses a member can canvass: their organization's, plus the zones of their running temporary accesses."""
+    queryset = Address.objects.all() if queryset is None else queryset
+    own = organization_addresses(user.organization, queryset)
+    accesses = list(TemporaryAccess.active().filter(user=user))
+    if not accesses:
+        return own
+    allowed = Q(id__in=own.values("id"))
+    for access in accesses:
+        allowed |= Q(id__in=access_addresses(access, queryset).values("id"))
+    return queryset.filter(allowed)
 
 
 # Same rule in raw SQL, for an address `a` and an organization `o` (accounts_organization).

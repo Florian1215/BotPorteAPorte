@@ -337,6 +337,56 @@ class User(AbstractUser):
         return self.has_role(Role.EXPERIENCED) and other.organization_id == self.organization_id
 
 
+class TemporaryAccess(models.Model):
+    """Access given by a site admin to a member canvassing elsewhere for a while (e.g. a trip to another city).
+
+    From `starts_on` to `ends_on` (until the next morning, when the tours close, like a one-day access), the member
+    also gets the addresses of `voter_list` within `radius_km` of the zone's center, on top of their organization's.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="temporary_accesses", verbose_name="membre")
+    voter_list = models.ForeignKey(
+        VoterList, on_delete=models.CASCADE, related_name="temporary_accesses", verbose_name="LEC"
+    )
+    # Zone: a circle around a place picked from the city search.
+    place = models.CharField("lieu", max_length=128)
+    lat = models.FloatField()
+    lon = models.FloatField()
+    radius_km = models.PositiveIntegerField("rayon (km)", default=10)
+    starts_on = models.DateField("du")
+    ends_on = models.DateField("au")
+    created_by = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+", verbose_name="donné par"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-starts_on", "-id"]
+        verbose_name = "accès temporaire"
+        verbose_name_plural = "accès temporaires"
+
+    def __str__(self) -> str:
+        return f"{self.user} : {self.place} ({self.starts_on} → {self.ends_on})"
+
+    @property
+    def starts_at(self) -> datetime:
+        return datetime.combine(self.starts_on, time.min, tzinfo=timezone.get_current_timezone())
+
+    @property
+    def ends_at(self) -> datetime:
+        return one_day_access_until(self.ends_on)
+
+    @classmethod
+    def active(cls, at: datetime | None = None) -> models.QuerySet:
+        """Accesses running at `at` (now by default)."""
+        at = at or timezone.now()
+        today = timezone.localdate(at)
+        hour, minute = (int(x) for x in settings.CANVASSING_TOURS_CLOSE_TIME.split(":"))
+        # The access of `ends_on` lasts until the next morning at the closing time.
+        last_day = today if timezone.localtime(at).time() >= time(hour, minute) else today - timedelta(days=1)
+        return cls.objects.filter(starts_on__lte=today, ends_on__gte=last_day)
+
+
 def _digest(kind: str, value: str) -> str:
     return salted_hmac(f"accounts.login-code.{kind}", value, algorithm="sha256").hexdigest()
 

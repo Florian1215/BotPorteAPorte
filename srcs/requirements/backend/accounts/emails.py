@@ -195,3 +195,35 @@ def send_account_approved(request, member) -> None:
           tu as maintenant accès au porte-à-porte. Bonne tournée !</p>"""
     html = _layout("Ton compte est validé", body, "Me connecter", link, "Tu reçois cet email parce que tu as demandé à rejoindre un groupe d'action.")
     _send(subject, text, html, member.email)
+
+
+def send_temporary_access(request, access) -> None:
+    """Summary sent to the member when a site admin gives them a temporary access to a zone."""
+    member = access.user
+    hello = f"Bonjour {member.first_name}" if member.first_name else "Bonjour"
+    if access.starts_on == access.ends_on:
+        when = f"le {date_format(access.starts_on, 'l j F Y')}"
+    else:
+        when = f"du {date_format(access.starts_on, 'l j F')} au {date_format(access.ends_on, 'l j F Y')}"
+    zone = f"{access.place} (dans un rayon de {access.radius_km} km)"
+    link = f"{site_url(request)}/"
+    subject = f"Accès au porte-à-porte à {access.place} {when}"
+    text = (
+        f"{hello},\n\n"
+        f"Tu as reçu une autorisation pour faire du porte-à-porte à {zone}, {when}.\n\n"
+        "Pendant cette période, les adresses de cette zone s'ajoutent à celles de ton organisation : "
+        f"lance une tournée libre sur place depuis le site.\n{link}"
+    )
+    body = f"""<p style="margin:0 0 12px;font-size:15px;line-height:1.5">{escape(hello)},</p>
+          <p style="margin:0;font-size:15px;line-height:1.5">Tu as reçu une autorisation pour faire du porte-à-porte à
+          <strong>{escape(access.place)}</strong> (dans un rayon de {access.radius_km} km), <strong>{escape(when)}</strong>.</p>
+          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Pendant cette période, les adresses de cette zone
+          s'ajoutent à celles de ton organisation : lance une tournée libre sur place depuis le site.</p>"""
+    html = _layout(
+        "Autorisation temporaire",
+        body,
+        "Ouvrir le site",
+        link,
+        "Tu reçois cet email parce qu'un·e administrateur·rice du site t'a donné cet accès.",
+    )
+    _send(subject, text, html, member.email)

@@ -1080,3 +1080,84 @@ class SocialIndicatorUploadTests(TestCase):
         response = self.upload([{"type": "Feature", "properties": {"x": 1}, "geometry": None}])
         self.assertEqual(response.status_code, 400)
         self.assertIn("minima_sociaux_pct", response.json()["detail"])
+
+
+class TemporaryAccessTests(TestCase):
+    """A site admin gives a member access to a zone elsewhere, for some days."""
+
+    def setUp(self):
+        from django.contrib.gis.geos import Point
+
+        from accounts.models import Role, User
+
+        self.berlin_list = VoterList.objects.create(name="LEC Berlin")
+        self.hamburg_list = VoterList.objects.create(name="LEC Hambourg")
+        self.berlin = Organization.objects.create(
+            code="berlin", name="Berlin", city="Berlin", city_lat=52.52, city_lon=13.40, radius_km=30, voter_list=self.berlin_list
+        )
+        self.home = Address.objects.create(name="A", address="Torstraße 1", voter_list=self.berlin_list, location=Point(13.40, 52.52))
+        self.away = Address.objects.create(name="B", address="Jungfernstieg 1", voter_list=self.hamburg_list, location=Point(9.99, 53.55))
+        self.member = User.objects.create_user(email="m@demo.test", organization=self.berlin, is_approved=True)
+        self.admin = User.objects.create_user(email="a@demo.test", role=Role.ADMIN, is_approved=True)
+
+    def grant(self, client, **fields):
+        from datetime import date
+
+        body = {"place": "Hambourg", "lat": 53.55, "lon": 9.99, "radius_km": 10, "starts_on": str(date.today()), "ends_on": str(date.today()), **fields}
+        return client.post(f"/api/manage/users/{self.member.pk}/accesses/", body, content_type="application/json")
+
+    def test_only_site_admins(self):
+        from django.test import Client
+
+        client = Client()
+        client.force_login(self.member)
+        self.assertEqual(client.get("/api/manage/users/").status_code, 403)
+        self.assertEqual(self.grant(client).status_code, 403)
+
+    def test_the_zone_is_added_during_the_access_only(self):
+        from datetime import date, timedelta
+
+        from django.test import Client
+
+        from accounts.models import TemporaryAccess
+        from canvassing.services.scope import user_addresses
+
+        self.assertEqual(list(user_addresses(self.member)), [self.home])
+        client = Client()
+        client.force_login(self.admin)
+        users = client.get("/api/manage/users/", {"q": "m@demo"}).json()["users"]
+        self.assertEqual([u["id"] for u in users], [self.member.pk])
+        # Zone preview: the Hamburg LEC holds the addresses there, and is picked when none is given.
+        zone = client.get("/api/manage/temporary-accesses/zone/", {"lat": 53.55, "lon": 9.99, "radius_km": 10}).json()
+        self.assertEqual([(z["name"], z["n_addresses"]) for z in zone], [("LEC Hambourg", 1)])
+        response = self.grant(client)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual((response.json()["voter_list_name"], response.json()["status"]), ("LEC Hambourg", "active"))
+        from django.core import mail
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.member.email])
+        self.assertIn("porte-à-porte à Hambourg", mail.outbox[0].body)
+        self.assertEqual(set(user_addresses(self.member)), {self.home, self.away})
+        client.force_login(self.member)
+        self.assertEqual(client.get("/api/auth/me/").json()["temporary_accesses"][0]["place"], "Hambourg")
+
+        access = TemporaryAccess.objects.get()
+        access.starts_on = date.today() + timedelta(days=2)
+        access.ends_on = date.today() + timedelta(days=4)
+        access.save()
+        self.assertEqual(list(user_addresses(self.member)), [self.home])  # not yet
+        access.starts_on = access.ends_on = date.today() - timedelta(days=3)
+        access.save()
+        self.assertEqual(list(user_addresses(self.member)), [self.home])  # over
+
+    def test_empty_zone_and_wrong_dates_are_refused(self):
+        from datetime import date, timedelta
+
+        from django.test import Client
+
+        client = Client()
+        client.force_login(self.admin)
+        self.assertEqual(self.grant(client, lat=48.85, lon=2.35).status_code, 400)  # no LEC address in Paris
+        yesterday = str(date.today() - timedelta(days=1))
+        self.assertEqual(self.grant(client, ends_on=yesterday).status_code, 400)

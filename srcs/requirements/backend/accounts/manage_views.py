@@ -25,9 +25,9 @@ from rest_framework.views import APIView
 from canvassing.models import Address, AddressImport
 from canvassing.services import address_import
 
-from .emails import send_account_approved, send_invitation
+from .emails import send_account_approved, send_invitation, send_temporary_access
 from .images import InvalidImage, process_logo
-from .models import ROLE_RANK, LoginCode, Organization, Role, User, VoterList, one_day_access_until
+from .models import ROLE_RANK, LoginCode, Organization, Role, TemporaryAccess, User, VoterList, one_day_access_until
 from .permissions import CanValidate, IsSiteAdmin
 from .serializers import (
     MemberCreateSerializer,
@@ -35,6 +35,8 @@ from .serializers import (
     MemberUpdateSerializer,
     MeSerializer,
     OrganizationAdminSerializer,
+    SiteUserSerializer,
+    TemporaryAccessSerializer,
     VoterListSerializer,
 )
 
@@ -571,3 +573,134 @@ class EnterOrganizationView(APIView):
         request.user.organization = get_object_or_404(Organization, code=code)
         request.user.save(update_fields=["organization"])
         return Response(MeSerializer(request.user).data)
+
+
+# --------------------------------------------------------------------------- users of the whole site
+
+
+USERS_LIMIT = 100
+
+
+def site_users():
+    """Every account (deleted ones excepted), with how many temporary accesses are running or coming."""
+    yesterday = timezone.localdate() - timedelta(days=1)
+    return User.objects.filter(is_active=True).select_related("organization").annotate(
+        n_accesses=Count("temporary_accesses", filter=Q(temporary_accesses__ends_on__gte=yesterday))
+    )
+
+
+class SiteUserListView(APIView):
+    """Site admins: every user of the site, whatever their organization (`?q=` searches name, email, organization)."""
+
+    permission_classes = [IsSiteAdmin]
+
+    def get(self, request):
+        users = site_users()
+        query = (request.query_params.get("q") or "").strip()
+        for word in query.split():
+            users = users.filter(
+                Q(first_name__icontains=word)
+                | Q(last_name__icontains=word)
+                | Q(email__icontains=word)
+                | Q(organization__name__icontains=word)
+            )
+        total = users.count()
+        users = users.order_by("first_name", "email")[:USERS_LIMIT]
+        return Response({"total": total, "users": SiteUserSerializer(users, many=True).data})
+
+
+class SiteUserDetailView(APIView):
+    permission_classes = [IsSiteAdmin]
+
+    def get(self, request, pk):
+        user = get_object_or_404(site_users(), pk=pk)
+        accesses = user.temporary_accesses.select_related("voter_list", "created_by")
+        return Response(
+            {"user": SiteUserSerializer(user).data, "accesses": TemporaryAccessSerializer(accesses, many=True).data}
+        )
+
+
+def zone_voter_lists(lat: float, lon: float, radius_km: float) -> list[dict]:
+    """LECs having addresses in a zone, the fullest first."""
+    from canvassing.models import Status
+    from canvassing.services.scope import within_radius
+
+    rows = (
+        within_radius(Address.objects.all(), lat, lon, radius_km)
+        .values("voter_list_id", "voter_list__name")
+        .annotate(n_addresses=Count("id"), n_to_visit=Count("id", filter=Q(status=Status.TO_VISIT)))
+        .order_by("-n_addresses")
+    )
+    return [
+        {"id": r["voter_list_id"], "name": r["voter_list__name"], "n_addresses": r["n_addresses"], "n_to_visit": r["n_to_visit"]}
+        for r in rows
+    ]
+
+
+class TemporaryAccessZoneView(APIView):
+    """How many addresses a zone holds, per LEC (to pick the LEC of a temporary access)."""
+
+    permission_classes = [IsSiteAdmin]
+
+    def get(self, request):
+        try:
+            lat = float(request.query_params["lat"])
+            lon = float(request.query_params["lon"])
+            radius_km = float(request.query_params.get("radius_km", 10))
+        except (KeyError, ValueError):
+            raise ValidationError({"detail": "Position ou rayon invalide."})
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 < radius_km <= 100):
+            raise ValidationError({"detail": "Position ou rayon invalide."})
+        return Response(zone_voter_lists(lat, lon, radius_km))
+
+
+def check_voter_list(data: dict) -> dict:
+    """The LEC of the zone: the one given, else the one with the most addresses there."""
+    if data.get("voter_list") is None:
+        lists = zone_voter_lists(data["lat"], data["lon"], data["radius_km"])
+        if not lists:
+            raise ValidationError({"place": "Aucune adresse de LEC dans cette zone : agrandis le rayon ou choisis un autre lieu."})
+        data["voter_list"] = VoterList.objects.get(pk=lists[0]["id"])
+    return data
+
+
+class SiteUserAccessListView(APIView):
+    """Give a member a temporary access to a zone."""
+
+    permission_classes = [IsSiteAdmin]
+
+    def post(self, request, pk):
+        user = get_object_or_404(site_users(), pk=pk)
+        serializer = TemporaryAccessSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = check_voter_list(dict(serializer.validated_data))
+        access = TemporaryAccess.objects.create(user=user, created_by=request.user, **data)
+        try:
+            send_temporary_access(request, access)
+        except Exception:
+            pass  # the access is given anyway; it is shown on their home page
+        return Response(TemporaryAccessSerializer(access).data, status=status.HTTP_201_CREATED)
+
+
+class TemporaryAccessDetailView(APIView):
+    permission_classes = [IsSiteAdmin]
+
+    def patch(self, request, pk):
+        access = get_object_or_404(TemporaryAccess, pk=pk)
+        serializer = TemporaryAccessSerializer(access, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        zone_changed = {"lat", "lon", "radius_km"} & set(data) and "voter_list" not in data
+        if zone_changed:
+            data = check_voter_list({
+                "lat": data.get("lat", access.lat), "lon": data.get("lon", access.lon),
+                "radius_km": data.get("radius_km", access.radius_km), **data,
+            })
+        for field, value in data.items():
+            setattr(access, field, value)
+        access.save()
+        return Response(TemporaryAccessSerializer(access).data)
+
+    def delete(self, request, pk):
+        get_object_or_404(TemporaryAccess, pk=pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

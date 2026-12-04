@@ -75,7 +75,50 @@ export type User = {
   confidentiality_accepted_at: string | null;
   /** Temporary member (one day of canvassing): no access after this moment. */
   access_until: string | null;
+  /** Zones elsewhere opened by a site admin for some days (running or coming). */
+  temporary_accesses: TemporaryAccess[];
 };
+
+/** Access to the addresses of a zone (circle around a place) for some days, given by a site admin. */
+export type TemporaryAccess = {
+  id: number;
+  place: string;
+  lat: number;
+  lon: number;
+  radius_km: number;
+  voter_list: number;
+  voter_list_name: string;
+  /** YYYY-MM-DD, both included. */
+  starts_on: string;
+  ends_on: string;
+  /** End of the access: the morning after `ends_on`, when the tours close. */
+  ends_at: string;
+  status: "upcoming" | "active" | "past";
+  created_by_name: string | null;
+  created_at: string;
+};
+
+/** Any account of the site (site admins' "Utilisateurs"). */
+export type SiteUser = {
+  id: number;
+  email: string;
+  first_name: string;
+  last_name: string;
+  role: Role;
+  is_approved: boolean;
+  suspended_at: string | null;
+  access_until: string | null;
+  organization: string | null;
+  organization_name: string | null;
+  organization_logo_url: string | null;
+  date_joined: string;
+  last_login: string | null;
+  /** Temporary accesses running or coming. */
+  n_accesses: number;
+};
+
+/** A LEC with addresses in a zone. */
+export type ZoneVoterList = { id: number; name: string; n_addresses: number; n_to_visit: number };
 
 export type NavigationApp = "google" | "apple";
 export type RouteDisplay = "street" | "straight";

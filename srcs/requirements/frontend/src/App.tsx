@@ -18,6 +18,7 @@ import Pending, { AskName } from "./pages/Pending";
 import Ranking from "./pages/Ranking";
 import PredefinedTour from "./pages/PredefinedTour";
 import SiteAdmin from "./pages/SiteAdmin";
+import SiteUsers, { SiteUserDetail } from "./pages/SiteUsers";
 import Stats from "./pages/Stats";
 import TourPage from "./pages/TourPage";
 import VerifyEmail from "./pages/VerifyEmail";
@@ -119,6 +120,22 @@ export default function App() {
               element={
                 <RequireRight allowed={(u) => u.is_site_admin}>
                   <VoterListDetail />
+                </RequireRight>
+              }
+            />
+            <Route
+              path="users"
+              element={
+                <RequireRight allowed={(u) => u.is_site_admin}>
+                  <SiteUsers />
+                </RequireRight>
+              }
+            />
+            <Route
+              path="users/:id"
+              element={
+                <RequireRight allowed={(u) => u.is_site_admin}>
+                  <SiteUserDetail />
                 </RequireRight>
               }
             />

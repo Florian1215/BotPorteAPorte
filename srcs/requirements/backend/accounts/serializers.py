@@ -4,7 +4,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
 
-from .models import Organization, Role, User, VoterList, normalize_email
+from .models import Organization, Role, TemporaryAccess, User, VoterList, normalize_email
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -114,6 +114,67 @@ class VoterListSerializer(serializers.ModelSerializer):
 
 
 
+class TemporaryAccessSerializer(serializers.ModelSerializer):
+    """A temporary access to a zone (site admins give them, see `TemporaryAccess`)."""
+
+    voter_list = serializers.PrimaryKeyRelatedField(queryset=VoterList.objects.all(), required=False)
+    voter_list_name = serializers.CharField(source="voter_list.name", read_only=True)
+    radius_km = serializers.IntegerField(min_value=1, max_value=100)
+    ends_at = serializers.DateTimeField(read_only=True)
+    status = serializers.SerializerMethodField()
+    created_by_name = serializers.CharField(source="created_by.display_name", read_only=True, default=None)
+
+    class Meta:
+        model = TemporaryAccess
+        fields = [
+            "id", "place", "lat", "lon", "radius_km", "voter_list", "voter_list_name", "starts_on", "ends_on", "ends_at",
+            "status", "created_by_name", "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    def get_status(self, access) -> str:
+        """upcoming / active / past."""
+        now = timezone.now()
+        if access.ends_at <= now:
+            return "past"
+        return "active" if access.starts_at <= now else "upcoming"
+
+    def validate_place(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Choisis le lieu dans la liste des résultats.")
+        return value
+
+    def validate(self, attrs):
+        starts_on = attrs.get("starts_on", getattr(self.instance, "starts_on", None))
+        ends_on = attrs.get("ends_on", getattr(self.instance, "ends_on", None))
+        if starts_on and ends_on:
+            if ends_on < starts_on:
+                raise serializers.ValidationError({"ends_on": "La date de fin doit suivre la date de début."})
+            if (ends_on - starts_on).days > 365:
+                raise serializers.ValidationError({"ends_on": "Un accès temporaire dure au plus un an."})
+            if self.instance is None and ends_on < timezone.localdate():
+                raise serializers.ValidationError({"ends_on": "Cette période est déjà passée."})
+        return attrs
+
+
+class SiteUserSerializer(serializers.ModelSerializer):
+    """Any account of the site, for the site admins' "Utilisateurs" list."""
+
+    role = serializers.CharField(source="effective_role", read_only=True)
+    organization_name = serializers.CharField(source="organization.name", read_only=True, default=None)
+    organization_logo_url = serializers.CharField(source="organization.logo_url", read_only=True, default=None)
+    organization = serializers.SlugRelatedField(slug_field="code", read_only=True)
+    n_accesses = serializers.IntegerField(read_only=True, required=False)
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "email", "first_name", "last_name", "role", "is_approved", "suspended_at", "access_until",
+            "organization", "organization_name", "organization_logo_url", "date_joined", "last_login", "n_accesses",
+        ]
+
+
 class MeSerializer(serializers.ModelSerializer):
     organization = OrganizationSerializer(read_only=True)
     role = serializers.CharField(source="effective_role", read_only=True)
@@ -121,6 +182,8 @@ class MeSerializer(serializers.ModelSerializer):
     can_validate = serializers.BooleanField(read_only=True)
     can_manage_organization = serializers.BooleanField(read_only=True)
     is_site_admin = serializers.BooleanField(read_only=True)
+    # Running and coming temporary accesses (shown on the home page).
+    temporary_accesses = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -142,8 +205,18 @@ class MeSerializer(serializers.ModelSerializer):
             "route_display",
             "confidentiality_accepted_at",
             "access_until",
+            "temporary_accesses",
         ]
         read_only_fields = ["confidentiality_accepted_at", "access_until"]
+
+    def get_temporary_accesses(self, user) -> list[dict]:
+        accesses = [
+            a for a in TemporaryAccess.objects.filter(user=user, ends_on__gte=timezone.localdate() - timedelta(days=1))
+            .select_related("voter_list")
+            .order_by("starts_on", "id")
+            if a.ends_at > timezone.now()
+        ]
+        return TemporaryAccessSerializer(accesses, many=True).data
 
 
 class ProfileSerializer(serializers.ModelSerializer):

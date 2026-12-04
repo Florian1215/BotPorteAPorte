@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, CircleAlert, CircleCheck, Info, LoaderCircle, LocateFixed, Minus, Plus, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, CircleAlert, CircleCheck, Info, LoaderCircle, LocateFixed, Minus, Plus, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import type { AbsentDetail, LatLon, ResultValue } from "../api/types";
@@ -242,6 +242,53 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export const inputClass =
   "block h-12 w-full rounded-xl border-0 bg-zinc-100 px-4 text-base text-zinc-900 ring-1 ring-transparent transition placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-brand-600 focus:outline-none";
+
+/**
+ * Date field always shown as day/month/year (05/12/2026), whatever the browser's language: the native calendar
+ * stays (transparent input on top), only the displayed text is ours. `value`: YYYY-MM-DD.
+ */
+export function DateInput({
+  value,
+  onChange,
+  min,
+  max,
+  required,
+  "aria-label": ariaLabel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  min?: string;
+  max?: string;
+  required?: boolean;
+  "aria-label"?: string;
+}) {
+  const [y, m, d] = value ? value.split("-") : [];
+  return (
+    <div className="relative">
+      <div className={`${inputClass} flex items-center justify-between tabular-nums`} aria-hidden>
+        <span className={value ? "" : "text-zinc-400"}>{value ? `${d}/${m}/${y}` : "jj/mm/aaaa"}</span>
+        <CalendarDays className="size-[18px] text-zinc-400" />
+      </div>
+      <input
+        type="date"
+        className="absolute inset-0 size-full cursor-pointer opacity-0"
+        value={value}
+        min={min}
+        max={max}
+        required={required}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+        onClick={(e) => {
+          try {
+            e.currentTarget.showPicker();
+          } catch {
+            // not supported: the browser opens its own picker on tap
+          }
+        }}
+      />
+    </div>
+  );
+}
 
 // --------------------------------------------------------------------------- map overlay
 

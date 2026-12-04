@@ -183,7 +183,7 @@ class PackTests(TestCase):
         catalog = packs.catalog(self.organization)
         self.assertEqual((catalog[0]["key"], catalog[0]["recommended"]), ("kiel_btw25", True))
         self.assertEqual(sum(p["recommended"] for p in catalog), 1)
-        self.assertEqual(len(catalog), 23)
+        self.assertEqual(len(catalog), 24)
         self.assertIsNone(packs.nearest(None, None))
 
     def test_import_api(self):

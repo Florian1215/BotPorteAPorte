@@ -588,6 +588,18 @@ def bielefeld_zones():
     return zones_by(features, lambda f: key(f["object_id"]), lambda f: f"Stimmbezirk {f['object_id']}")
 
 
+# ---- Aachen: 162/162 (the city's geoserver; ETRS89 / UTM 32N, the GeoJSON output does not always say it)
+AACHEN_WFS = (
+    "https://geoserver.aachen.de/opendata/wahlen/ows?service=WFS&version=1.1.0&request=GetFeature"
+    "&typeName=wahlen:bundestagswahl_2025_stimmbezirke&outputFormat=application/json&srsName=EPSG:25832"
+)
+
+
+def aachen_zones():
+    features = _layer(AACHEN_WFS, "aachen.geojson", srid=25832)
+    return zones_by(features, lambda f: key(f["st_nr"]), lambda f: f"{f['st_name']} – {f['st_nr']}")
+
+
 # ---- Karlsruhe: no map of the 2025 districts → its 27 Stadtteile (from the 2021 district map, whose numbers
 # begin with the Stadtteil: "1021" = Stadtteil 10, district 21; 2025: "010-21").
 KARLSRUHE_GEOJSON = (
@@ -888,6 +900,9 @@ PACKS: dict[str, Pack] = {
         Pack("koeln_btw25", "Cologne", "DE", 50.9375, 6.9603, "Bundestag 2025", GERMAN,
              "503 bureaux de vote (vote à l'urne).",
              (BTW25_SOURCE, "Stadt Köln – Offene Daten Köln"), _german("Köln, Stadt", "wbz", koeln_zones)),
+        Pack("aachen_btw25", "Aix-la-Chapelle", "DE", 50.7753, 6.0839, "Bundestag 2025", GERMAN,
+             "162 bureaux de vote (vote à l'urne).",
+             (BTW25_SOURCE, "Stadt Aachen – Offene Daten"), _german("Aachen, Stadt", "wbz", aachen_zones)),
         Pack("bielefeld_btw25", "Bielefeld", "DE", 52.0302, 8.5325, "Bundestag 2025", GERMAN,
              "184 bureaux de vote (vote à l'urne).",
              (BTW25_SOURCE, "Stadt Bielefeld – Open Data"), _german("Bielefeld, Stadt", "wbz", bielefeld_zones)),

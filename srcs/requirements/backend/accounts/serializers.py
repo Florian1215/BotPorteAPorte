@@ -265,13 +265,21 @@ class ProfileSerializer(serializers.ModelSerializer):
 class MemberSerializer(serializers.ModelSerializer):
     role = serializers.CharField(source="effective_role", read_only=True)
     organization = serializers.SlugRelatedField(slug_field="code", read_only=True)
+    # Temporary accesses running or coming (annotated by the members list; counted otherwise).
+    n_accesses = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             "id", "email", "first_name", "last_name", "role", "is_approved", "suspended_at", "access_until", "organization",
-            "date_joined", "last_login",
+            "date_joined", "last_login", "n_accesses",
         ]
+
+    def get_n_accesses(self, user) -> int:
+        n = getattr(user, "n_accesses", None)
+        if n is None:
+            n = user.temporary_accesses.filter(ends_on__gte=timezone.localdate() - timedelta(days=1)).count()
+        return n
 
 
 class MemberCreateSerializer(serializers.Serializer):

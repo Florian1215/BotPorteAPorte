@@ -92,7 +92,10 @@ class MemberListView(APIView):
         if not pending and not (user.is_site_admin or user.can_manage_organization):
             raise PermissionDenied("Seul·es les responsables de l'organisation peuvent gérer les membres.")
 
-        members = User.objects.filter(organization=organization, is_active=True)
+        yesterday = timezone.localdate() - timedelta(days=1)
+        members = User.objects.filter(organization=organization, is_active=True).annotate(
+            n_accesses=Count("temporary_accesses", filter=Q(temporary_accesses__ends_on__gte=yesterday))
+        )
         # Suspended members stay in the members list (to reactivate them), not in the sign-ups to validate.
         if pending:
             members = members.filter(is_approved=False, suspended_at__isnull=True)

@@ -1,10 +1,11 @@
-import { CalendarClock, Check, ChevronDown, Crown, Infinity as Permanent, Mail, PauseCircle, PlayCircle, Search, Settings2, Shield, ShieldCheck, User, UserPlus, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, Crown, Infinity as Permanent, Mail, MapPinned, PauseCircle, PlayCircle, Search, Settings2, Shield, ShieldCheck, User, UserPlus, Users, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import type { Member, OrganizationAdmin, Role } from "../api/types";
+import { OrgLogo } from "../components/organization";
 import { Alert, Button, DateInput, EmptyState, inputClass, Loading, SectionTitle, Sheet, Spinner } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { notifyPendingChanged } from "../hooks/usePendingCount";
@@ -127,9 +128,17 @@ export default function Members() {
       {canManage && visibleMembers && visibleMembers.length > 0 && (
         <>
           {visiblePending && visiblePending.length > 0 && <div className="h-1" />}
-          <div className="-mx-1 divide-y divide-zinc-950/[0.06]">
+          <div className="-mx-3 divide-y divide-zinc-950/[0.06]">
             {visibleMembers.map((m) => (
-              <MemberRow key={m.id} member={m} isMe={m.id === user?.id} myRole={user?.role ?? "militant"} onChange={updated} />
+              <UserRow
+                key={m.id}
+                member={m}
+                isMe={m.id === user?.id}
+                myRole={user?.role ?? "militant"}
+                onChange={(changed) => updated({ ...m, ...changed })}
+                // The user page (temporary accesses) is the site admins'.
+                to={user?.is_site_admin ? `/users/${m.id}` : undefined}
+              />
             ))}
           </div>
         </>
@@ -193,42 +202,108 @@ function PendingCard({ member, onApproved, onRefused }: { member: Member; onAppr
   );
 }
 
-/** A member: tap the role label to change their rights (or suspend them). */
-function MemberRow({ member, isMe, myRole, onChange }: { member: Member; isMe: boolean; myRole: Role; onChange: (m: Member) => void }) {
+/** What a user row shows: a member, plus (site admins' list) their organization and temporary accesses. */
+export type UserRowData = Member & { n_accesses?: number; organization_name?: string | null; organization_logo_url?: string | null };
+
+/**
+ * A user: name and role label on top, email (or access state) below; with `showOrganization`, their organization on
+ * a last line. The temporary-accesses tag sits bottom right. With `to`, the whole row opens that page; the role
+ * label stays its own menu (change their rights, suspend them).
+ */
+export function UserRow({
+  member,
+  isMe,
+  myRole,
+  onChange,
+  to,
+  showOrganization = false,
+}: {
+  member: UserRowData;
+  isMe: boolean;
+  myRole: Role;
+  onChange: (m: Member) => void;
+  to?: string;
+  showOrganization?: boolean;
+}) {
   const suspended = !member.is_approved && member.suspended_at !== null;
+  const pending = !member.is_approved && member.suspended_at === null && member.role !== "admin";
   const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
+  const neverLoggedIn = !suspended && !member.access_until && !pending && !member.last_login;
+  const n = member.n_accesses ?? 0;
+  const accesses = n > 0 && (
+    <span className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-1.5 py-px text-xs font-semibold text-sky-700">
+      <MapPinned className="size-3" /> {n} accès temporaire{n > 1 ? "s" : ""}
+    </span>
+  );
 
   return (
-    <div className="flex items-center gap-3 px-1 py-3">
+    <div className={`relative flex items-center gap-3 px-3 py-3 ${to ? "hover:bg-zinc-50 has-[>a:active]:bg-zinc-100" : ""}`}>
+      {/* The link covers the whole row; the role menu (positioned, after it) stays on top of it. */}
+      {to && <Link to={to} aria-label={displayName(member)} className="absolute inset-0" />}
       <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
         <Avatar member={member} />
       </div>
       <div className="min-w-0 flex-1">
-        <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
-          {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
-        </p>
-        <p className="truncate text-sm text-zinc-500">
-          {suspended ? (
-            <span className="font-medium text-zinc-500">
-              <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
-              Accès suspendu
-            </span>
-          ) : member.access_until ? (
-            <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
-              <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
-              {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
-            </span>
-          ) : (
-            <>
-              {member.email}
-              {!member.last_login && <span className="text-amber-600"> · jamais connecté·e</span>}
-            </>
-          )}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
+              {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
+            </p>
+            {neverLoggedIn && <NeverLoggedIn />}
+          </div>
+          <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 truncate text-sm text-zinc-500">
+            {suspended ? (
+              <span className="font-medium text-zinc-500">
+                <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
+                Accès suspendu
+              </span>
+            ) : member.access_until ? (
+              <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
+                <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
+                {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
+              </span>
+            ) : (
+              <>
+                {member.email}
+                {pending && <span className="text-amber-600"> · à valider</span>}
+              </>
+            )}
+          </p>
+          {!showOrganization && accesses}
+        </div>
+        {showOrganization && (
+          <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-zinc-600">
+            <p className="flex min-w-0 items-center gap-1.5">
+              {member.organization_name ? (
+                <>
+                  <OrgLogo organization={{ name: member.organization_name, logo_url: member.organization_logo_url ?? null }} className="size-4 text-[9px]" round />
+                  <span className="truncate font-medium">{member.organization_name}</span>
+                </>
+              ) : (
+                <span className="text-zinc-400">Aucune organisation</span>
+              )}
+            </p>
+            {accesses}
+          </div>
+        )}
       </div>
-
-      <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
     </div>
+  );
+}
+
+/** Small orange-outlined diamond with a "!" next to the name: this person never logged in (hover: says so). */
+function NeverLoggedIn() {
+  return (
+    <span aria-label="Jamais connecté·e" className="group/never relative flex size-4 shrink-0 cursor-default items-center justify-center">
+      <span className="absolute size-[11px] rotate-45 rounded-[2px] border-[1.5px] border-amber-500" />
+      <span className="relative text-[9px] leading-none font-extrabold text-amber-500">!</span>
+      <span className="pointer-events-none absolute top-full left-1/2 z-20 mt-1.5 -translate-x-1/2 rounded-lg bg-zinc-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-float transition-opacity group-hover/never:opacity-100">
+        Jamais connecté·e
+      </span>
+    </span>
   );
 }
 

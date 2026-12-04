@@ -17,7 +17,8 @@ def site_url(request) -> str:
     return settings.PUBLIC_URL or request.build_absolute_uri("/").rstrip("/")
 
 
-def _layout(title: str, body_html: str, button_label: str, button_url: str, footer: str) -> str:
+def _layout(title: str, body_html: str, button_label: str, button_url: str, footer: str = "") -> str:
+    footer_html = f'<p style="margin:24px 0 0;font-size:12px;line-height:1.5;color:#71717a">{footer}</p>' if footer else ""
     return f"""<!doctype html>
 <html lang="fr"><body style="margin:0;background:#f4f4f5;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#18181b">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px">
@@ -28,7 +29,7 @@ def _layout(title: str, body_html: str, button_label: str, button_url: str, foot
           <h1 style="margin:0 0 16px;font-size:22px;line-height:1.25">{title}</h1>
           {body_html}
           <p style="margin:24px 0 8px"><a href="{escape(button_url)}" style="display:inline-block;background:{BRAND};color:#fff;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:14px">{button_label}</a></p>
-          <p style="margin:24px 0 0;font-size:12px;line-height:1.5;color:#71717a">{footer}</p>
+          {footer_html}
         </td></tr>
       </table>
     </td></tr>
@@ -80,15 +81,14 @@ def send_invitation(
     subject = f"Tu as été ajouté·e à {organization.name}"
     text = (
         f"{invited_by} t'a ajouté·e à {organization.name}{as_role} pour faire du porte-à-porte.\n\n"
-        f"Pour rejoindre l'équipe, ouvre ce lien : tu n'auras plus qu'à indiquer ton nom.\n{link}\n\n"
+        f"Pour rejoindre l'équipe, ouvre ce lien :\n{link}\n\n"
         f"Le lien est valable {days} jours et ne sert qu'une fois. Ensuite, connecte-toi sur {site_url(request)}/login "
-        f"en choisissant « {organization.name} » et cette adresse email : pas de mot de passe à retenir."
+        f"en choisissant « {organization.name} » et cette adresse email."
     )
     body = f"""<p style="margin:0;font-size:15px;line-height:1.5"><strong>{escape(invited_by)}</strong> t'a ajouté·e à
           <strong>{escape(organization.name)}</strong>{escape(as_role)} pour faire du porte-à-porte.</p>
-          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Clique sur le bouton pour rejoindre l'équipe :
-          tu n'auras plus qu'à indiquer ton nom. Pas de mot de passe à retenir.</p>"""
-    html = _layout("Bienvenue dans l'équipe", body, "Rejoindre l'équipe", link, "Tu reçois cet email parce qu'un·e responsable de ton groupe d'action a ajouté ton adresse.")
+          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Clique sur le bouton pour rejoindre l'équipe.</p>"""
+    html = _layout("Bienvenue dans l'équipe", body, "Rejoindre l'équipe", link)
     message = EmailMultiAlternatives(subject, text, settings.DEFAULT_FROM_EMAIL, [email])
     message.attach_alternative(html, "text/html")
     message.send()
@@ -197,6 +197,14 @@ def send_account_approved(request, member) -> None:
     _send(subject, text, html, member.email)
 
 
+SHORT_MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+def _short_day(day) -> str:
+    """"vendredi 4 déc." (no year)."""
+    return f"{date_format(day, 'l')} {day.day} {SHORT_MONTHS[day.month - 1]}"
+
+
 def send_temporary_access(request, access) -> None:
     """Summary sent to the member when a site admin (or a member sharing theirs) gives them a temporary access."""
     member = access.user
@@ -208,23 +216,17 @@ def send_temporary_access(request, access) -> None:
         when = f"du {date_format(access.starts_on, 'l j F')} au {date_format(access.ends_on, 'l j F Y')}"
     zone = f"{access.place} (dans un rayon de {access.radius_km} km)"
     link = f"{site_url(request)}/"
-    subject = f"Accès au porte-à-porte à {access.place} {when}"
+    if access.starts_on == access.ends_on:
+        short_when = f"le {_short_day(access.starts_on)}"
+    else:
+        short_when = f"du {_short_day(access.starts_on)} au {_short_day(access.ends_on)}"
+    subject = f"Accès porte-à-porte à {access.place} {short_when}"
     text = (
         f"{hello},\n\n"
-        f"Tu as reçu une autorisation{by} pour faire du porte-à-porte à {zone}, {when}.\n\n"
-        "Pendant cette période, les adresses de cette zone s'ajoutent à celles de ton organisation : "
-        f"lance une tournée libre sur place depuis le site.\n{link}"
+        f"Tu as reçu une autorisation{by} pour faire du porte-à-porte à {zone}, {when}.\n\n{link}"
     )
     body = f"""<p style="margin:0 0 12px;font-size:15px;line-height:1.5">{escape(hello)},</p>
           <p style="margin:0;font-size:15px;line-height:1.5">Tu as reçu une autorisation{escape(by)} pour faire du porte-à-porte à
-          <strong>{escape(access.place)}</strong> (dans un rayon de {access.radius_km} km), <strong>{escape(when)}</strong>.</p>
-          <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Pendant cette période, les adresses de cette zone
-          s'ajoutent à celles de ton organisation : lance une tournée libre sur place depuis le site.</p>"""
-    html = _layout(
-        "Autorisation temporaire",
-        body,
-        "Ouvrir le site",
-        link,
-        "Tu reçois cet email parce qu'on t'a donné cet accès sur le site.",
-    )
+          <strong>{escape(access.place)}</strong> (dans un rayon de {access.radius_km} km), <strong>{escape(when)}</strong>.</p>"""
+    html = _layout("Autorisation temporaire", body, "Ouvrir le site", link)
     _send(subject, text, html, member.email)

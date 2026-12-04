@@ -1,4 +1,4 @@
-import { CalendarClock, ChartColumn, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
+import { CalendarClock, ChartColumn, TriangleAlert, Upload, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CircleMarker } from "react-leaflet";
 import { Link, Navigate } from "react-router-dom";
@@ -112,6 +112,26 @@ export default function Home() {
           </Link>
         )}
 
+
+        {!user.has_voter_list &&
+          (user.can_manage_organization || user.is_site_admin ? (
+            <div className="flex items-center gap-2.5 rounded-xl bg-amber-50 py-1.5 pr-1.5 pl-3 text-xs text-amber-800 ring-1 ring-amber-200/70">
+              <TriangleAlert className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">Aucune LEC importée pour ce GA</span>
+              <Link
+                to="/organization"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 font-semibold text-amber-900 ring-1 ring-amber-300/70 hover:bg-amber-100 active:bg-amber-100"
+              >
+                <Upload className="size-3.5" strokeWidth={2.25} />
+                Importer
+              </Link>
+            </div>
+          ) : (
+            <p className="flex items-start gap-2 px-0.5 text-xs leading-relaxed text-amber-700">
+              <TriangleAlert className="mt-px size-3.5 shrink-0" />
+              <span>Aucune LEC sur ce groupe d'action : préviens ton ou ta responsable pour qu'il ou elle l'importe.</span>
+            </p>
+          ))}
 
         {user.temporary_accesses.map((access) => (
           <div key={access.id} className="flex items-start gap-3 rounded-2xl bg-sky-50 p-3 text-sm text-sky-950 ring-1 ring-sky-200/70">

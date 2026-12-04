@@ -184,6 +184,8 @@ class MeSerializer(serializers.ModelSerializer):
     is_site_admin = serializers.BooleanField(read_only=True)
     # Running and coming temporary accesses (shown on the home page).
     temporary_accesses = serializers.SerializerMethodField()
+    # The current organization has an imported voter list (LEC): otherwise a warning on the home page.
+    has_voter_list = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -206,8 +208,13 @@ class MeSerializer(serializers.ModelSerializer):
             "confidentiality_accepted_at",
             "access_until",
             "temporary_accesses",
+            "has_voter_list",
         ]
         read_only_fields = ["confidentiality_accepted_at", "access_until"]
+
+    def get_has_voter_list(self, user) -> bool:
+        organization = user.organization
+        return bool(organization and organization.voter_list_id and organization.voter_list.imported_at)
 
     def get_temporary_accesses(self, user) -> list[dict]:
         accesses = [

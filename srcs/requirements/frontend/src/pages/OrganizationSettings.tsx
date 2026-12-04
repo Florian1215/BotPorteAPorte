@@ -163,27 +163,47 @@ export default function OrganizationSettings() {
                 <p className="text-sm text-zinc-500">Ville de l'organisation</p>
               </div>
             </div>
-            <div className="flex items-center gap-3 p-3.5">
-              <IconTile icon={FileSpreadsheet} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate">
-                  <span className="font-semibold tracking-tight">{organization.voter_list_name ?? "Aucune LEC"}</span>
-                  {organization.voter_list_name && (
-                    <span className="text-sm text-zinc-500" title={organization.voter_list_filename || undefined}>
-                      {" "}
-                      – {organization.voter_list_date ? lecDate(organization.voter_list_date) : "jamais importée"}
-                    </span>
-                  )}
-                </p>
-                <p className="text-sm text-zinc-500">
-                  {organization.voter_list_name
-                    ? organization.radius_km === null
-                      ? `Adresses dans la ville de ${organization.city || "l'organisation"}`
-                      : `Adresses à moins de ${organization.radius_km} km de ${organization.city || "la ville"}`
-                    : "Aucune liste d'adresses rattachée"}
-                </p>
+            {user?.is_site_admin && organization.voter_list ? (
+              <button
+                type="button"
+                aria-expanded={replacing !== null}
+                onClick={() =>
+                  setReplacing(replacing ? null : { voter_list: organization.voter_list, radius_km: organization.radius_km })
+                }
+                className="flex w-full items-center gap-3 p-3.5 text-left hover:bg-zinc-50 active:bg-zinc-50"
+              >
+                <LecSummary organization={organization} />
+                <ChevronRight className={`size-5 shrink-0 text-zinc-300 transition ${replacing ? "rotate-90" : ""}`} />
+              </button>
+            ) : (
+              <div className="flex items-center gap-3 p-3.5">
+                <LecSummary organization={organization} />
               </div>
-            </div>
+            )}
+            {user?.is_site_admin && organization.voter_list && replacing && (
+              <div className="space-y-3 p-3.5">
+                <VoterListPicker value={replacing} city={organization} onChange={setReplacing} />
+                <Alert kind="warning">
+                  Les tournées en cours de l'organisation seront clôturées. Les visites déjà faites restent sur l'ancienne LEC.
+                </Alert>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="secondary" onClick={() => setReplacing(null)} disabled={busy !== null}>
+                    Annuler
+                  </Button>
+                  <Button
+                    icon={Link2}
+                    loading={busy === "lec"}
+                    disabled={
+                      !replacing.voter_list ||
+                      (replacing.voter_list === organization.voter_list && replacing.radius_km === organization.radius_km)
+                    }
+                    onClick={() => attachLec(false, replacing)}
+                  >
+                    Changer
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
 
           {canEditLogo && !organization.voter_list && (
@@ -203,46 +223,6 @@ export default function OrganizationSettings() {
             </>
           )}
 
-          {user?.is_site_admin && organization.voter_list && (
-            <>
-              <SectionTitle>Changer de LEC</SectionTitle>
-              {replacing ? (
-                <Card className="space-y-3 p-3.5">
-                  <VoterListPicker value={replacing} city={organization} onChange={setReplacing} />
-                  <Alert kind="warning">
-                    Les tournées en cours de l'organisation seront clôturées. Les visites déjà faites restent sur l'ancienne
-                    LEC.
-                  </Alert>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button variant="secondary" onClick={() => setReplacing(null)} disabled={busy !== null}>
-                      Annuler
-                    </Button>
-                    <Button
-                      icon={Link2}
-                      loading={busy === "lec"}
-                      disabled={
-                        !replacing.voter_list ||
-                        (replacing.voter_list === organization.voter_list && replacing.radius_km === organization.radius_km)
-                      }
-                      onClick={() => attachLec(false, replacing)}
-                    >
-                      Changer
-                    </Button>
-                  </div>
-                </Card>
-              ) : (
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  icon={ArrowRightLeft}
-                  onClick={() => setReplacing({ voter_list: organization.voter_list, radius_km: organization.radius_km })}
-                >
-                  Changer la LEC ou le rayon
-                </Button>
-              )}
-            </>
-          )}
-
           {canEditLogo && organization.voter_list && (user?.is_site_admin || !organization.voter_list_shared) && (
             <>
               <SectionTitle>Importer la LEC</SectionTitle>
@@ -258,5 +238,32 @@ export default function OrganizationSettings() {
         </>
       )}
     </Sheet>
+  );
+}
+
+/** The organization's LEC (with its month) and the area of its addresses. */
+function LecSummary({ organization }: { organization: OrganizationAdmin }) {
+  return (
+    <>
+      <IconTile icon={FileSpreadsheet} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate">
+          <span className="font-semibold tracking-tight">{organization.voter_list_name ?? "Aucune LEC"}</span>
+          {organization.voter_list_name && (
+            <span className="text-sm text-zinc-500" title={organization.voter_list_filename || undefined}>
+              {" "}
+              – {organization.voter_list_date ? lecDate(organization.voter_list_date) : "jamais importée"}
+            </span>
+          )}
+        </p>
+        <p className="text-sm text-zinc-500">
+          {organization.voter_list_name
+            ? organization.radius_km === null
+              ? `Adresses dans la ville de ${organization.city || "l'organisation"}`
+              : `Adresses à moins de ${organization.radius_km} km de ${organization.city || "la ville"}`
+            : "Aucune liste d'adresses rattachée"}
+        </p>
+      </div>
+    </>
   );
 }

@@ -77,6 +77,8 @@ export type User = {
   access_until: string | null;
   /** Zones elsewhere opened by a site admin for some days (running or coming). */
   temporary_accesses: TemporaryAccess[];
+  /** The current organization has an imported voter list (LEC). */
+  has_voter_list: boolean;
 };
 
 /** Access to the addresses of a zone (circle around a place) for some days, given by a site admin. */

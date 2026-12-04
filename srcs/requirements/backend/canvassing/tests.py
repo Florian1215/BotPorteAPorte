@@ -1161,3 +1161,39 @@ class TemporaryAccessTests(TestCase):
         self.assertEqual(self.grant(client, lat=48.85, lon=2.35).status_code, 400)  # no LEC address in Paris
         yesterday = str(date.today() - timedelta(days=1))
         self.assertEqual(self.grant(client, ends_on=yesterday).status_code, 400)
+
+    def test_the_member_can_share_their_access(self):
+        from datetime import date, timedelta
+
+        from django.core import mail
+        from django.test import Client
+
+        from accounts.models import TemporaryAccess, User
+        from canvassing.services.scope import user_addresses
+
+        client = Client()
+        client.force_login(self.admin)
+        access_id = self.grant(client).json()["id"]
+        friend = User.objects.create_user(email="f@demo.test", organization=self.berlin, is_approved=True, first_name="Alex")
+
+        client.force_login(self.member)
+        self.assertEqual(client.post(f"/api/auth/me/accesses/{access_id}/shares/", {"email": "nobody@demo.test"}, content_type="application/json").status_code, 404)
+        response = client.post(f"/api/auth/me/accesses/{access_id}/shares/", {"email": "F@demo.test "}, content_type="application/json")
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual([s["email"] for s in response.json()["shares"]], ["f@demo.test"])
+        self.assertIn("de la part de", mail.outbox[-1].body)
+        self.assertEqual(set(user_addresses(friend)), {self.home, self.away})
+        share = TemporaryAccess.objects.get(user=friend)
+        # A shared access cannot be shared again, and nobody else can share the member's access.
+        client.force_login(friend)
+        self.assertEqual(client.post(f"/api/auth/me/accesses/{share.id}/shares/", {"email": "m@demo.test"}, content_type="application/json").status_code, 403)
+        self.assertEqual(client.post(f"/api/auth/me/accesses/{access_id}/shares/", {"email": "f@demo.test"}, content_type="application/json").status_code, 404)
+
+        # The admin changes the dates: the share follows; removes the access: the share goes too.
+        client.force_login(self.admin)
+        later = str(date.today() + timedelta(days=5))
+        self.assertEqual(client.patch(f"/api/manage/temporary-accesses/{access_id}/", {"starts_on": later, "ends_on": later}, content_type="application/json").status_code, 200)
+        share.refresh_from_db()
+        self.assertEqual(str(share.ends_on), later)
+        client.delete(f"/api/manage/temporary-accesses/{access_id}/")
+        self.assertFalse(TemporaryAccess.objects.exists())

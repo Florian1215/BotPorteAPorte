@@ -28,3 +28,9 @@ function day(iso: string) {
 export function period(access: { starts_on: string; ends_on: string }) {
   return access.starts_on === access.ends_on ? `le ${day(access.starts_on)}` : `du ${day(access.starts_on)} au ${day(access.ends_on)}`;
 }
+
+/** "jeu. 10 déc.": a day given as YYYY-MM-DD (e.g. the last day of a temporary access). */
+export function lastDay(iso: string) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+}

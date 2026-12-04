@@ -1,4 +1,4 @@
-import { CalendarClock, ChartColumn, TriangleAlert, Upload, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
+import { CalendarClock, ChartColumn, TriangleAlert, Upload, UserPlus, ChevronRight, Footprints, LoaderCircle, Map as MapIcon, MapPin, MapPinned, NotebookPen, Route } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CircleMarker } from "react-leaflet";
 import { Link, Navigate } from "react-router-dom";
@@ -12,7 +12,7 @@ import { useAuth } from "../context/AuthContext";
 import { useGeo } from "../hooks/useGeolocation";
 import { RESULTS } from "../lib/constants";
 import { usePendingMembers } from "../hooks/usePendingCount";
-import { accessEnd, period } from "../lib/format";
+import { lastDay, period } from "../lib/format";
 
 const SHORTCUTS = [
   { to: "/nearby", icon: MapPinned, label: "Alentours" },
@@ -133,23 +133,34 @@ export default function Home() {
             </p>
           ))}
 
-        {user.temporary_accesses.map((access) => (
-          <div key={access.id} className="flex items-start gap-3 rounded-2xl bg-sky-50 p-3 text-sm text-sky-950 ring-1 ring-sky-200/70">
-            <CalendarClock className="mt-0.5 size-[18px] shrink-0 text-sky-600" />
-            <p className="min-w-0">
-              {access.status === "active" ? (
-                <>
-                  Accès temporaire à <span className="font-semibold">{access.place}</span> ({access.radius_km} km) jusqu'au {accessEnd(access.ends_at)} :
-                  ses adresses sont dans tes tournées libres.
-                </>
-              ) : (
-                <>
-                  Accès temporaire à <span className="font-semibold">{access.place}</span> ({access.radius_km} km) {period(access)}.
-                </>
-              )}
-            </p>
-          </div>
-        ))}
+        {user.temporary_accesses.map((access) => {
+          // Running: green; to come: blue.
+          const tone =
+            access.status === "active"
+              ? { box: "bg-emerald-50 text-emerald-950 ring-emerald-200/70", icon: "text-emerald-600", soft: "text-emerald-800/80", link: "text-emerald-800", badge: "bg-emerald-600 text-white", label: "En cours" }
+              : { box: "bg-sky-50 text-sky-950 ring-sky-200/70", icon: "text-sky-600", soft: "text-sky-800/80", link: "text-sky-800", badge: "bg-sky-600 text-white", label: "Prochainement" };
+          return (
+            <div key={access.id} className={`flex items-start gap-3 rounded-2xl p-3 text-sm ring-1 ${tone.box}`}>
+              <CalendarClock className={`mt-0.5 size-[18px] shrink-0 ${tone.icon}`} />
+              <div className="min-w-0 flex-1">
+                <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${tone.badge}`}>{tone.label}</span>
+                <p>
+                  Accès temporaire à <span className="font-semibold">{access.place}</span> ({access.radius_km} km){" "}
+                  {access.status === "active" ? `jusqu'au ${lastDay(access.ends_on)} : ses adresses sont dans tes tournées.` : period(access)}
+                </p>
+                {access.shared_by && <p className={`mt-0.5 text-xs ${tone.soft}`}>Partagé par {access.shared_by}</p>}
+                {access.can_share && (
+                  <Link to={`/accesses/${access.id}`} className={`mt-1.5 inline-flex items-center gap-1 text-xs font-semibold ${tone.link}`}>
+                    <UserPlus className="size-3.5" />
+                    {access.shares.length > 0
+                      ? `Partagé avec ${access.shares.length} personne${access.shares.length > 1 ? "s" : ""} · gérer`
+                      : "Ajouter des personnes"}
+                  </Link>
+                )}
+              </div>
+            </div>
+          );
+        })}
 
         <div className="grid grid-cols-2 gap-2">
           <TourCard to="/tours/new/free" icon={Route} title="Tournée libre" />

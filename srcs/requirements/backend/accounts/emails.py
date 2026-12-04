@@ -198,8 +198,9 @@ def send_account_approved(request, member) -> None:
 
 
 def send_temporary_access(request, access) -> None:
-    """Summary sent to the member when a site admin gives them a temporary access to a zone."""
+    """Summary sent to the member when a site admin (or a member sharing theirs) gives them a temporary access."""
     member = access.user
+    by = f" de la part de {access.created_by.display_name}" if access.parent_id and access.created_by else ""
     hello = f"Bonjour {member.first_name}" if member.first_name else "Bonjour"
     if access.starts_on == access.ends_on:
         when = f"le {date_format(access.starts_on, 'l j F Y')}"
@@ -210,12 +211,12 @@ def send_temporary_access(request, access) -> None:
     subject = f"Accès au porte-à-porte à {access.place} {when}"
     text = (
         f"{hello},\n\n"
-        f"Tu as reçu une autorisation pour faire du porte-à-porte à {zone}, {when}.\n\n"
+        f"Tu as reçu une autorisation{by} pour faire du porte-à-porte à {zone}, {when}.\n\n"
         "Pendant cette période, les adresses de cette zone s'ajoutent à celles de ton organisation : "
         f"lance une tournée libre sur place depuis le site.\n{link}"
     )
     body = f"""<p style="margin:0 0 12px;font-size:15px;line-height:1.5">{escape(hello)},</p>
-          <p style="margin:0;font-size:15px;line-height:1.5">Tu as reçu une autorisation pour faire du porte-à-porte à
+          <p style="margin:0;font-size:15px;line-height:1.5">Tu as reçu une autorisation{escape(by)} pour faire du porte-à-porte à
           <strong>{escape(access.place)}</strong> (dans un rayon de {access.radius_km} km), <strong>{escape(when)}</strong>.</p>
           <p style="margin:12px 0 0;font-size:15px;line-height:1.5">Pendant cette période, les adresses de cette zone
           s'ajoutent à celles de ton organisation : lance une tournée libre sur place depuis le site.</p>"""
@@ -224,6 +225,6 @@ def send_temporary_access(request, access) -> None:
         body,
         "Ouvrir le site",
         link,
-        "Tu reçois cet email parce qu'un·e administrateur·rice du site t'a donné cet accès.",
+        "Tu reçois cet email parce qu'on t'a donné cet accès sur le site.",
     )
     _send(subject, text, html, member.email)

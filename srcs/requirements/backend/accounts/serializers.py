@@ -123,14 +123,30 @@ class TemporaryAccessSerializer(serializers.ModelSerializer):
     ends_at = serializers.DateTimeField(read_only=True)
     status = serializers.SerializerMethodField()
     created_by_name = serializers.CharField(source="created_by.display_name", read_only=True, default=None)
+    # Shared by another member (null: given by a site admin).
+    shared_by = serializers.SerializerMethodField()
+    # People this access was shared with.
+    shares = serializers.SerializerMethodField()
+    can_share = serializers.BooleanField(source="can_be_shared", read_only=True)
 
     class Meta:
         model = TemporaryAccess
         fields = [
             "id", "place", "lat", "lon", "radius_km", "voter_list", "voter_list_name", "starts_on", "ends_on", "ends_at",
-            "status", "created_by_name", "created_at",
+            "status", "created_by_name", "created_at", "shared_by", "shares", "can_share",
         ]
         read_only_fields = ["id", "created_at"]
+
+    def get_shared_by(self, access) -> str | None:
+        return access.parent.user.display_name if access.parent_id else None
+
+    def get_shares(self, access) -> list[dict]:
+        if access.parent_id:
+            return []
+        return [
+            {"id": share.id, "name": share.user.display_name, "email": share.user.email}
+            for share in access.shares.select_related("user").order_by("id")
+        ]
 
     def get_status(self, access) -> str:
         """upcoming / active / past."""

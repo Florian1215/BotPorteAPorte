@@ -9,14 +9,21 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from config.settings import DEBUG
-from .emails import send_email_change_code, send_email_changed_notice, send_login_code, send_sign_up_request
-from .models import LoginCode, Organization, User
+from .emails import (
+    send_email_change_code,
+    send_email_changed_notice,
+    send_login_code,
+    send_sign_up_request,
+    send_temporary_access,
+)
+from .models import LoginCode, Organization, TemporaryAccess, User, normalize_email
 from .serializers import (
     EmailChangeCodeSerializer,
     EmailChangeRequestSerializer,
@@ -26,6 +33,7 @@ from .serializers import (
     MeSerializer,
     OrganizationSerializer,
     ProfileSerializer,
+    TemporaryAccessSerializer,
 )
 
 INVALID_CODE = "Code incorrect ou expiré. Vérifie le dernier email reçu ou demande un nouveau code."
@@ -286,3 +294,55 @@ class OrganizationLogoView(APIView):
         response["X-Content-Type-Options"] = "nosniff"
         response["Content-Security-Policy"] = "default-src 'none'; sandbox"
         return response
+
+
+# --------------------------------------------------------------------------- sharing a temporary access
+
+MAX_SHARES = 30
+
+
+def own_shareable_access(request, pk) -> TemporaryAccess:
+    """An access given to the logged-in member by a site admin, still running or to come."""
+    access = get_object_or_404(TemporaryAccess.objects.select_related("voter_list"), pk=pk, user=request.user)
+    if not request.user.is_active_member:
+        raise PermissionDenied("Ton compte n'est pas actif.")
+    if not access.can_be_shared:
+        raise PermissionDenied("Cet accès ne peut pas être partagé.")
+    return access
+
+
+class TemporaryAccessShareListView(APIView):
+    """The member who received a temporary access lets other members canvass the same zone, on the same days."""
+
+    def get(self, request, pk):
+        return Response(TemporaryAccessSerializer(own_shareable_access(request, pk)).data)
+
+    def post(self, request, pk):
+        access = own_shareable_access(request, pk)
+        email = normalize_email(request.data.get("email", ""))
+        if not email:
+            return error("Indique l'adresse email de la personne.")
+        other = User.objects.filter(email=email, is_active=True).first()
+        if other is None:
+            return error(
+                "Aucun compte avec cette adresse. La personne doit d'abord s'inscrire sur le site.", status.HTTP_404_NOT_FOUND
+            )
+        if other.pk == request.user.pk:
+            return error("C'est ton propre accès.")
+        if access.shares.filter(user=other).exists():
+            return error("Cette personne a déjà cet accès.", status.HTTP_409_CONFLICT)
+        if access.shares.count() >= MAX_SHARES:
+            return error(f"Tu ne peux pas partager cet accès avec plus de {MAX_SHARES} personnes.")
+        share = access.share_with(other, by=request.user)
+        try:
+            send_temporary_access(request, share)
+        except Exception:
+            pass  # shown on their home page anyway
+        return Response(TemporaryAccessSerializer(access).data, status=status.HTTP_201_CREATED)
+
+
+class TemporaryAccessShareDetailView(APIView):
+    def delete(self, request, pk, share_pk):
+        access = own_shareable_access(request, pk)
+        get_object_or_404(access.shares, pk=share_pk).delete()
+        return Response(TemporaryAccessSerializer(access).data)

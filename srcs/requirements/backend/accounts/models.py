@@ -358,7 +358,15 @@ class TemporaryAccess(models.Model):
     created_by = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+", verbose_name="donné par"
     )
+    # Shared by the member who received `parent` from a site admin: same zone and dates, follows it (changed or
+    # removed with it). A shared access cannot be shared again.
+    parent = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="shares", verbose_name="partagé depuis"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    # Fields a shared access copies from its parent.
+    SHARED_FIELDS = ("voter_list_id", "place", "lat", "lon", "radius_km", "starts_on", "ends_on")
 
     class Meta:
         ordering = ["-starts_on", "-id"]
@@ -367,6 +375,23 @@ class TemporaryAccess(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} : {self.place} ({self.starts_on} → {self.ends_on})"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.parent_id is None:  # the shares follow the zone and dates of their access
+            TemporaryAccess.objects.filter(parent=self).update(
+                **{field: getattr(self, field) for field in self.SHARED_FIELDS}
+            )
+
+    def share_with(self, user: "User", by: "User") -> "TemporaryAccess":
+        return TemporaryAccess.objects.create(
+            user=user, created_by=by, parent=self, **{field: getattr(self, field) for field in self.SHARED_FIELDS}
+        )
+
+    @property
+    def can_be_shared(self) -> bool:
+        """Only an access given by a site admin, until it is over."""
+        return self.parent_id is None and self.ends_at > timezone.now()
 
     @property
     def starts_at(self) -> datetime:

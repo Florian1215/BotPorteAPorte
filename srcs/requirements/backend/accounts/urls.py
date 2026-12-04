@@ -12,6 +12,8 @@ urlpatterns = [
     path("me/email/", views.EmailChangeRequestView.as_view()),
     path("me/email/code/", views.EmailChangeCodeView.as_view()),
     path("me/email/link/", views.EmailChangeLinkView.as_view()),
+    path("me/accesses/<int:pk>/shares/", views.TemporaryAccessShareListView.as_view()),
+    path("me/accesses/<int:pk>/shares/<int:share_pk>/", views.TemporaryAccessShareDetailView.as_view()),
     path("organizations/", views.OrganizationListView.as_view()),
     path("organizations/<slug:code>/logo/", views.OrganizationLogoView.as_view()),
 ]

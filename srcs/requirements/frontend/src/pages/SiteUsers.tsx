@@ -229,6 +229,12 @@ export function SiteUserDetail() {
                     <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${status.className}`}>{status.label}</span>
                   </p>
                   <p className="text-sm text-zinc-600 first-letter:uppercase">{period(access)}</p>
+                  {access.shared_by && <p className="truncate text-xs text-zinc-500">Partagé par {access.shared_by}</p>}
+                  {access.shares.length > 0 && (
+                    <p className="truncate text-xs text-zinc-500">
+                      Partagé avec {access.shares.map((share) => share.name).join(", ")}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -249,7 +255,7 @@ export function SiteUserDetail() {
 }
 
 /** Circles of the zones, the map fitted on them. */
-function ZonesOnMap({ zones }: { zones: Pick<TemporaryAccess, "lat" | "lon" | "radius_km">[] }) {
+export function ZonesOnMap({ zones }: { zones: Pick<TemporaryAccess, "lat" | "lon" | "radius_km">[] }) {
   const bounds = useMemo<[number, number][]>(
     () =>
       zones.flatMap(({ lat, lon, radius_km }) => {

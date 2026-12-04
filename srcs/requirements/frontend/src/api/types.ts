@@ -98,6 +98,12 @@ export type TemporaryAccess = {
   status: "upcoming" | "active" | "past";
   created_by_name: string | null;
   created_at: string;
+  /** Shared by another member (null: given by a site admin). */
+  shared_by: string | null;
+  /** People the member shared it with. */
+  shares: { id: number; name: string; email: string }[];
+  /** Given by a site admin and not over: its member can share it. */
+  can_share: boolean;
 };
 
 /** Any account of the site (site admins' "Utilisateurs"). */

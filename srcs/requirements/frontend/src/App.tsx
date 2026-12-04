@@ -5,6 +5,7 @@ import { MapShell } from "./components/map";
 import { OverlaySpinner } from "./components/ui";
 import type { User } from "./api/types";
 import { useAuth } from "./context/AuthContext";
+import AccessShare from "./pages/AccessShare";
 import Account from "./pages/Account";
 import Districts from "./pages/Districts";
 import FreeTour from "./pages/FreeTour";
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="stats" element={<Stats />} />
             <Route path="ranking" element={<Ranking />} />
             <Route path="account" element={<Account />} />
+            <Route path="accesses/:id" element={<AccessShare />} />
             <Route path="areas" element={<RequireManager><Districts /></RequireManager>} />
             <Route
               path="members"

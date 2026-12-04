@@ -442,7 +442,6 @@ function AddMember({
           <input type="checkbox" className="size-5 shrink-0 accent-brand-600" checked={oneDay} onChange={(e) => setOneDay(e.target.checked)} />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">Accès d'une journée</span>
-            <span className="block text-xs text-zinc-500">Pour quelqu'un de passage : l'accès s'arrête le lendemain matin.</span>
           </span>
         </label>
         {oneDay && (

@@ -1,4 +1,4 @@
-import { ArrowRight, CircleStop, Clock, Flag, Footprints, House, Mail, MailX, Navigation, PartyPopper, Plus, Route as RouteIcon, Undo2, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, CircleStop, Clock, Flag, Footprints, House, Mail, MailX, Navigation, PartyPopper, Plus, Route as RouteIcon, SkipForward, Undo2, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Marker, Polyline } from "react-leaflet";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -55,9 +55,13 @@ function groupStops(stops: Stop[]): Group[] {
   return [...groups.values()];
 }
 
-function groupColor(group: Group, isCurrent: boolean): string {
+function groupColor(group: Group, isCurrent: boolean, skipped: Set<number>): string {
   const results = new Set(group.stops.map((s) => s.result));
-  if (results.has(null)) return isCurrent ? "#d1271c" : "#3f3f46";
+  if (results.has(null)) {
+    if (isCurrent) return "#d1271c";
+    // Skipped for later: lighter, so the route ahead stands out.
+    return group.stops.every((s) => s.result || skipped.has(s.id)) ? "#a1a1aa" : "#3f3f46";
+  }
   return results.size === 1 ? RESULT_BY_VALUE[group.stops[0].result!].color : "#71717a";
 }
 
@@ -101,6 +105,31 @@ function LastVisit({ visit }: { visit: NonNullable<Stop["last_visit"]> }) {
   );
 }
 
+/**
+ * Addresses skipped "for later" during a tour: the next door after a feedback jumps over them, but they stay
+ * in the tour (tap them on the map to visit them, or finish without them: they are released like any unvisited one).
+ * Kept on this device only, per tour.
+ */
+function useSkipped(tourId: number) {
+  const storageKey = `tour:${tourId}:skipped`;
+  const [skipped, setSkipped] = useState<Set<number>>(() => {
+    try {
+      return new Set<number>(JSON.parse(localStorage.getItem(storageKey) ?? "[]"));
+    } catch {
+      return new Set<number>();
+    }
+  });
+  useEffect(() => {
+    try {
+      if (skipped.size) localStorage.setItem(storageKey, JSON.stringify([...skipped]));
+      else localStorage.removeItem(storageKey);
+    } catch {
+      /* storage unavailable (private mode): skipping still works until the page is reloaded */
+    }
+  }, [storageKey, skipped]);
+  return [skipped, setSkipped] as const;
+}
+
 /** Full name (all first names + usage name): needed to find the right doorbell. */
 function personName(stop: Stop) {
   return [stop.address.first_names || stop.address.first_name, stop.address.name].filter(Boolean).join(" ");
@@ -110,11 +139,13 @@ function TourLayers({
   tour,
   groups,
   currentKey,
+  skipped = new Set(),
   onSelect,
 }: {
   tour: Tour;
   groups: Group[];
   currentKey?: string;
+  skipped?: Set<number>;
   onSelect?: (stopId: number) => void;
 }) {
   const allPoints = useMemo<[number, number][]>(
@@ -155,7 +186,7 @@ function TourLayers({
       {groups.map((group) => {
         const first = group.stops[0];
         const isCurrent = isActive && group.key === currentKey;
-        const color = groupColor(group, isCurrent);
+        const color = groupColor(group, isCurrent, skipped);
         const target = group.stops.find((s) => !s.result) ?? first;
         return (
           <Marker
@@ -186,8 +217,12 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
 
   const isDraft = tour.status === "draft";
   const groups = useMemo(() => groupStops(tour.stops), [tour.stops]);
+  const [skipped, setSkipped] = useSkipped(tour.id);
   const remaining = tour.stops.filter((s) => !s.result);
-  const current: Stop | undefined = tour.stops.find((s) => s.id === selectedId) ?? remaining[0];
+  // The doors still to do in order, without those skipped for later.
+  const toVisit = remaining.filter((s) => !skipped.has(s.id));
+  const skippedGroups = groups.filter((g) => g.stops.some((s) => !s.result) && g.stops.every((s) => s.result || skipped.has(s.id)));
+  const current: Stop | undefined = tour.stops.find((s) => s.id === selectedId) ?? toVisit[0];
   const group = current ? groups.find((g) => g.stops.some((s) => s.id === current.id)) : undefined;
   const visitedCount = tour.stops.length - remaining.length;
 
@@ -237,6 +272,7 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
     run(absentDetail ? `${result}:${absentDetail}` : result, async () => {
       window.clearTimeout(advanceTimer.current);
       const stay = current?.id ?? null;
+      setSkipped((prev) => (stopIds.some((sid) => prev.has(sid)) ? new Set([...prev].filter((sid) => !stopIds.includes(sid))) : prev));
       const updated = await api<Tour>(`/tours/${tour.id}/results/`, { method: "POST", body: { stop_ids: stopIds, result, absent_detail: absentDetail ?? "" } });
       setSelectedId(stay);
       setTour(updated);
@@ -259,6 +295,25 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       setSelectedId(stopId);
       setTour(updated);
     });
+  // Skip the whole address for later: go on to the next door; it stays on the map, to come back to it.
+  const skipAddress = (stops: Stop[]) => {
+    window.clearTimeout(advanceTimer.current);
+    setAdvancing(false);
+    setSkipped((prev) => new Set([...prev, ...stops.filter((st) => !st.result).map((st) => st.id)]));
+    setBrowsing(false);
+    setSelectedId(null);
+  };
+  const unskipAddress = (stops: Stop[]) => {
+    const ids = new Set(stops.map((st) => st.id));
+    setSkipped((prev) => new Set([...prev].filter((sid) => !ids.has(sid))));
+  };
+  const openStop = (stopId: number) => {
+    window.clearTimeout(advanceTimer.current);
+    setAdvancing(false);
+    setBrowsing(true);
+    setSelectedId(stopId);
+  };
+
   // Back to the previous person, their feedback still selected (tap another one to change it).
   const viewedIndex = browsing && current ? history.indexOf(current.id) : -1;
   const backId = viewedIndex > 0 ? history[viewedIndex - 1] : viewedIndex === -1 ? history.at(-1) : undefined;
@@ -282,6 +337,7 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
         tour={tour}
         groups={groups}
         currentKey={group?.key}
+        skipped={skipped}
         onSelect={isDraft ? undefined : (id) => (setBrowsing(true), setSelectedId(id))}
       />
       {!isDraft && current && (
@@ -293,13 +349,14 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
   );
 
   // Viewing another door than the next one (picked on the map, or after "back"): offer to resume instead.
+  // Only skipped addresses left: back to the end screen (finish, or pick one of them).
   const nextLink = browsing && !advancing && remaining.length > 0 && (
     <button
       type="button"
       onClick={() => (setBrowsing(false), setSelectedId(null))}
       className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-zinc-500 active:bg-zinc-100"
     >
-      <span className="truncate">Aller à la prochaine adresse</span>
+      <span className="truncate">{toVisit.length > 0 ? "Aller à la prochaine adresse" : "Fin de la tournée"}</span>
       <ArrowRight className="size-4 shrink-0" />
     </button>
   );
@@ -371,8 +428,12 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       <>
         {layers}
         <Sheet
-          title="Toutes les portes sont faites"
-          subtitle="Vérifie ton dernier retour puis termine la tournée."
+          title={skippedGroups.length ? `${skippedGroups.length} adresse${skippedGroups.length > 1 ? "s" : ""} passée${skippedGroups.length > 1 ? "s" : ""}` : "Toutes les portes sont faites"}
+          subtitle={
+            skippedGroups.length
+              ? "Retournes-y maintenant, ou termine la tournée : elles seront libérées pour les autres militant·es."
+              : "Vérifie ton dernier retour puis termine la tournée."
+          }
           footer={
             <Button className="w-full" icon={Flag} loading={busy === "finish"} onClick={finish}>
               Terminer la tournée
@@ -380,6 +441,28 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
           }
         >
           {error && <Alert>{error}</Alert>}
+          {skippedGroups.length > 0 && (
+            <div className="-mx-1 divide-y divide-zinc-950/[0.06]">
+              {skippedGroups.map((g) => {
+                const first = g.stops.find((st) => !st.result)!;
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    onClick={() => openStop(first.id)}
+                    className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition active:bg-zinc-50"
+                  >
+                    <span className="flex h-6 shrink-0 items-center rounded-md bg-zinc-200 px-1.5 text-xs font-semibold text-zinc-700 tabular-nums">#{first.position + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium">{g.stops.map(personName).join(", ")}</span>
+                      <span className="block truncate text-xs text-zinc-500">{first.address.address}</span>
+                    </span>
+                    <ArrowRight className="size-4 shrink-0 text-zinc-400" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {backCard}
         </Sheet>
       </>
@@ -388,6 +471,8 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
   const people = group?.stops ?? [current];
   const stepKey = String(current.id);
   const several = people.length > 1;
+  const pending = people.filter((st) => !st.result);
+  const isSkipped = pending.length > 0 && pending.every((st) => skipped.has(st.id));
 
   return (
     <>
@@ -429,6 +514,27 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
           <span className="text-xs font-semibold text-zinc-500 tabular-nums">
             {visitedCount}/{tour.stops.length}
           </span>
+          {pending.length > 0 &&
+            (isSkipped ? (
+              <button
+                type="button"
+                onClick={() => unskipAddress(pending)}
+                title="Remettre cette adresse dans la suite de la tournée"
+                className="flex h-7 shrink-0 items-center gap-1 rounded-lg bg-zinc-100 px-2 text-xs font-semibold text-zinc-600 active:bg-zinc-200"
+              >
+                Passée <Undo2 className="size-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => skipAddress(pending)}
+                disabled={busy !== null}
+                title="Passer cette adresse pour l'instant : elle reste sur la carte"
+                className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-zinc-600 active:bg-zinc-100 disabled:opacity-60"
+              >
+                Passer <SkipForward className="size-3.5" />
+              </button>
+            ))}
         </div>
 
         <div key={stepKey} className="space-y-3 animate-[step-in_.35s_cubic-bezier(.2,.8,.2,1)]">
@@ -445,10 +551,7 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
                       type="button"
                       onClick={() => {
                         if (on) return;
-                        window.clearTimeout(advanceTimer.current);
-                        setAdvancing(false);
-                        setBrowsing(true);
-                        setSelectedId(st.id);
+                        openStop(st.id);
                       }}
                       aria-current={on}
                       className={`flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition ${on ? "bg-brand-50" : "active:bg-zinc-50"}`}

@@ -1,4 +1,4 @@
-import { Building2, ChevronRight, FileSpreadsheet, Globe, House, LandPlot, LogOut, type LucideIcon, Menu, Settings, ShieldCheck, Trophy, UserCheck, Users, UsersRound, X } from "lucide-react";
+import { Building2, ChevronRight, FileSpreadsheet, Footprints, Globe, History, House, LandPlot, LogOut, type LucideIcon, Menu, Trophy, UserCheck, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -9,6 +9,7 @@ import { GeoContext, lastKnownPosition, useGeolocation } from "../hooks/useGeolo
 import { useIsDesktop } from "../hooks/useIsDesktop";
 import { usePendingCount } from "../hooks/usePendingCount";
 import { ROLE_LABEL } from "../lib/constants";
+import ElectionPicker from "./ElectionPicker";
 import { MapLayers, UserPosition } from "./map";
 import { OrgLogo } from "./organization";
 import { FloatingButton } from "./ui";
@@ -18,6 +19,7 @@ type MenuItem = { to: string; icon: LucideIcon; label: string; badge?: number; e
 export const MENU: MenuItem[] = [
   { to: "/", icon: House, label: "Accueil" },
   { to: "/ranking", icon: Trophy, label: "Classement" },
+  { to: "/history", icon: History, label: "Historique" },
 ];
 
 /** Signed-in shell: shared geolocation, user dot on the map, floating top bar and side menu. */
@@ -116,8 +118,7 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
     user?.is_site_admin && { to: "/organizations", icon: Globe, label: "Toutes les organisations" },
     user?.is_site_admin && { to: "/users", icon: UsersRound, label: "Utilisateurs" },
     user?.is_site_admin && { to: "/lec", icon: FileSpreadsheet, label: "LEC" },
-    user?.is_site_admin && { to: "/site-admin", icon: ShieldCheck, label: "Admin" },
-    user?.is_staff && { to: "/admin/", icon: Settings, label: "Django", external: true },
+    user?.is_site_admin && { to: "/tours", icon: Footprints, label: "Tournées" },
   ].filter(Boolean) as MenuItem[];
   const items = user?.can_canvass ? MENU : [];
   const initials = (user?.first_name || user?.email || "?").trim().charAt(0).toUpperCase();
@@ -159,6 +160,11 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
         </ul>
 
         <div className="border-t border-zinc-950/5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {user?.is_site_admin && (
+            <div className="mb-2 border-b border-zinc-950/5 pb-2">
+              <ElectionPicker />
+            </div>
+          )}
           <button
             onClick={() => logout().then(() => navigate("/login"))}
             className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"

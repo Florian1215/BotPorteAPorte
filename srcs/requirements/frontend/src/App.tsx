@@ -18,9 +18,9 @@ import OrganizationSettings from "./pages/OrganizationSettings";
 import Pending, { AskName } from "./pages/Pending";
 import Ranking from "./pages/Ranking";
 import PredefinedTour from "./pages/PredefinedTour";
-import SiteAdmin from "./pages/SiteAdmin";
 import SiteUsers, { SiteUserDetail } from "./pages/SiteUsers";
 import Stats from "./pages/Stats";
+import TourHistory from "./pages/TourHistory";
 import TourPage from "./pages/TourPage";
 import VerifyEmail from "./pages/VerifyEmail";
 import VerifyLink from "./pages/VerifyLink";
@@ -74,6 +74,7 @@ export default function App() {
             <Route path="nearby" element={<Nearby />} />
             <Route path="stats" element={<Stats />} />
             <Route path="ranking" element={<Ranking />} />
+            <Route path="history" element={<TourHistory key="mine" scope="mine" />} />
             <Route path="account" element={<Account />} />
             <Route path="accesses/:id" element={<AccessShare />} />
             <Route path="areas" element={<RequireManager><Districts /></RequireManager>} />
@@ -142,10 +143,10 @@ export default function App() {
               }
             />
             <Route
-              path="site-admin"
+              path="tours"
               element={
                 <RequireRight allowed={(u) => u.is_site_admin}>
-                  <SiteAdmin />
+                  <TourHistory key="all" scope="all" />
                 </RequireRight>
               }
             />

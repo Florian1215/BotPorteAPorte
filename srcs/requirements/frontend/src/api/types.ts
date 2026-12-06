@@ -468,3 +468,23 @@ export type FreeTourPreview = {
   n_addresses: number;
   max_stops: number;
 };
+
+/** One tour of the history (GET /tours/history/). */
+export type TourHistoryItem = {
+  id: number;
+  kind: "free" | "predefined";
+  status: "active" | "completed";
+  started_at: string;
+  ended_at: string | null;
+  user: { id: number; name: string };
+  organization: { code: string; name: string };
+  area: string | null;
+  city: string;
+  n_stops: number;
+  doors: number;
+  success: number;
+  results: Record<ResultValue, number>;
+  distance_m: number | null;
+};
+
+export type TourHistoryPage = { tours: TourHistoryItem[]; next_offset: number | null };

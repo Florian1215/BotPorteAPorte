@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.contrib.gis.geos import Polygon
-from django.db.models import BooleanField, Count, Q
+from django.db.models import BooleanField, Count, OuterRef, Q, Subquery
 from django.db.models.expressions import RawSQL
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -15,7 +15,19 @@ from rest_framework.views import APIView
 from accounts.models import Role, User
 from accounts.permissions import IsCanvasser, IsSiteAdmin
 
-from .models import SUCCESS_RESULTS, Address, District, DistrictImport, Election, Status, Tour, Visit, VisitResult, ZoneCity
+from .models import (
+    SUCCESS_RESULTS,
+    Address,
+    District,
+    DistrictImport,
+    Election,
+    Status,
+    Tour,
+    TourStop,
+    Visit,
+    VisitResult,
+    ZoneCity,
+)
 from .serializers import (
     CreateTourSerializer,
     NearbySerializer,
@@ -78,6 +90,61 @@ class TourListView(CanvasserView):
                 raise Http404
             tour = tour_service.prepare_predefined_tour(request.user, area, data["start"])
         return Response(tour_to_dict(tour), status=status.HTTP_201_CREATED)
+
+
+TOUR_HISTORY_PAGE = 30
+
+
+class TourHistoryView(APIView):
+    """Tours done (started), newest first, TOUR_HISTORY_PAGE at a time (?offset=).
+
+    ?scope=mine (default): the user's own tours. ?scope=all: every tour of the site (site admins only).
+    """
+
+    def get(self, request):
+        user = request.user
+        scope = request.query_params.get("scope", "mine")
+        if not user.is_authenticated or not (user.can_canvass or user.is_site_admin):
+            raise PermissionDenied
+        if scope == "all" and not user.is_site_admin:
+            raise PermissionDenied("Réservé aux administrateur·rices du site.")
+        try:
+            offset = max(0, int(request.query_params.get("offset", 0)))
+        except ValueError:
+            offset = 0
+        queryset = Tour.objects.exclude(status=Tour.TourStatus.DRAFT)
+        if scope != "all":
+            queryset = queryset.filter(user=user)
+        first_city = TourStop.objects.filter(tour=OuterRef("pk")).order_by("position").values("address__city")[:1]
+        counts = {r.value: Count("stops", filter=Q(stops__result=r.value)) for r in VisitResult}
+        tours = list(
+            queryset.select_related("user", "organization", "area")
+            .annotate(n_stops=Count("stops"), city=Subquery(first_city), **{f"n_{k}": v for k, v in counts.items()})
+            .order_by("-started_at", "-created_at")[offset : offset + TOUR_HISTORY_PAGE + 1]
+        )
+        has_more = len(tours) > TOUR_HISTORY_PAGE
+        rows = []
+        for tour in tours[:TOUR_HISTORY_PAGE]:
+            results = {r.value: getattr(tour, f"n_{r.value}") for r in VisitResult}
+            rows.append(
+                {
+                    "id": tour.id,
+                    "kind": tour.kind,
+                    "status": tour.status,
+                    "started_at": tour.started_at or tour.created_at,
+                    "ended_at": tour.ended_at,
+                    "user": {"id": tour.user_id, "name": tour.user.display_name},
+                    "organization": {"code": tour.organization.code, "name": tour.organization.name},
+                    "area": tour.area.name if tour.area_id else None,
+                    "city": tour.city or "",
+                    "n_stops": tour.n_stops,
+                    "doors": sum(results.values()),
+                    "success": sum(results[r.value] for r in SUCCESS_RESULTS),
+                    "results": results,
+                    "distance_m": tour.route_distance_m,
+                }
+            )
+        return Response({"tours": rows, "next_offset": offset + TOUR_HISTORY_PAGE if has_more else None})
 
 
 class FreeTourPreviewView(CanvasserView):

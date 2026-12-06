@@ -5,6 +5,7 @@ from . import views
 urlpatterns = [
     path("tours/", views.TourListView.as_view()),
     path("tours/current/", views.CurrentTourView.as_view()),
+    path("tours/history/", views.TourHistoryView.as_view()),
     path("tours/free/preview/", views.FreeTourPreviewView.as_view()),
     path("tours/<int:pk>/", views.TourDetailView.as_view()),
     path("tours/<int:pk>/start/", views.TourStartView.as_view()),

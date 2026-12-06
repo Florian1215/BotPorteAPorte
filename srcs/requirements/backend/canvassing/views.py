@@ -525,7 +525,8 @@ class NearbyAddressesView(CanvasserView):
         bbox = Polygon.from_bbox(bbox_around([(lat, lon)], radius_km))
         qs = (
             user_addresses(request.user)
-            .filter(status=Status.TO_VISIT, location__within=bbox)
+            .available()
+            .filter(location__within=bbox)
             .alias(
                 near=RawSQL(
                     "ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s)",

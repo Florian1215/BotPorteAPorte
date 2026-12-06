@@ -54,7 +54,7 @@ def _linestring(points: list[LatLon]) -> LineString:
 def _to_visit(user):
     """Addresses free for a tour: the organization's (its voter list, around its city) still to visit, and those of
     the member's running temporary accesses."""
-    return user_addresses(user).filter(status=Status.TO_VISIT)
+    return user_addresses(user).available()
 
 
 # --------------------------------------------------------------------------- housekeeping
@@ -251,7 +251,8 @@ def start_tour(tour: Tour) -> Tour:
     stops = list(tour.stops.select_related("address"))
     available = set(
         Address.objects.select_for_update()
-        .filter(id__in=[s.address_id for s in stops], status=Status.TO_VISIT)
+        .filter(id__in=[s.address_id for s in stops])
+        .available()
         .values_list("id", flat=True)
     )
     kept = [s for s in stops if s.address_id in available]
@@ -278,8 +279,12 @@ def apply_result(
     user, addresses: list[Address], result: str, tour: Tour | None = None, stop: TourStop | None = None, absent_detail: str = ""
 ):
     now = timezone.now()
+    # Nobody answered: out of the tours for a month (settings.CANVASSING_RETRY_DELAY_DAYS), then back.
+    retry_after = (
+        now + timedelta(days=settings.CANVASSING_RETRY_DELAY_DAYS) if result == VisitResult.ADDRESS_TO_RETRY else None
+    )
     Address.objects.filter(id__in=[a.id for a in addresses]).update(
-        status=RESULT_TO_STATUS[VisitResult(result)], visit_planned_by=user, visit_planned_at=now
+        status=RESULT_TO_STATUS[VisitResult(result)], visit_planned_by=user, visit_planned_at=now, retry_after=retry_after
     )
     election = Election.current()
     if stop is not None:
@@ -325,7 +330,7 @@ def clear_stop_results(tour: Tour, stops: list[TourStop]) -> None:
     Visit.objects.filter(stop__in=stops).delete()
     TourStop.objects.filter(id__in=[s.id for s in stops]).update(result="", absent_detail="", visited_at=None)
     Address.objects.filter(id__in=[s.address_id for s in stops]).update(
-        status=Status.PLANNED, visit_planned_by=tour.user, visit_planned_at=timezone.now()
+        status=Status.PLANNED, visit_planned_by=tour.user, visit_planned_at=timezone.now(), retry_after=None
     )
 
 

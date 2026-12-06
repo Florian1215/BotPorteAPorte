@@ -349,6 +349,7 @@ def progress(owner, district_ids: list[int] | None = None, election=None) -> dic
         "owner": owner.id,
         "voter_list": owner.voter_list_id,
         "to_visit": Status.TO_VISIT,
+        "now": timezone.now(),
         "retry": VisitResult.ADDRESS_TO_RETRY,
         "inaccessible": AbsentDetail.MAILBOX_INACCESSIBLE,
         "settled": [VisitResult.DO_NOT_CONTACT, VisitResult.ADDRESS_FAILURE],
@@ -367,7 +368,7 @@ def progress(owner, district_ids: list[int] | None = None, election=None) -> dic
             f"""
             SELECT d.id,
                    COUNT(a.id) FILTER (WHERE NOT f.carried),
-                   COUNT(a.id) FILTER (WHERE a.status = %(to_visit)s),
+                   COUNT(a.id) FILTER (WHERE a.status = %(to_visit)s AND (a.retry_after IS NULL OR a.retry_after <= %(now)s)),
                    COUNT(a.id) FILTER (WHERE f.done),
                    COUNT(a.id) FILTER (WHERE NOT f.done AND NOT f.carried AND f.leafleted)
             FROM {District._meta.db_table} d

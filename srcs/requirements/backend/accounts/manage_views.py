@@ -631,7 +631,7 @@ def zone_voter_lists(lat: float, lon: float, radius_km: float) -> list[dict]:
     rows = (
         within_radius(Address.objects.all(), lat, lon, radius_km)
         .values("voter_list_id", "voter_list__name")
-        .annotate(n_addresses=Count("id"), n_to_visit=Count("id", filter=Q(status=Status.TO_VISIT)))
+        .annotate(n_addresses=Count("id"), n_to_visit=Count("id", filter=Q(status=Status.TO_VISIT) & (Q(retry_after__isnull=True) | Q(retry_after__lte=timezone.now()))))
         .order_by("-n_addresses")
     )
     return [

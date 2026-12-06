@@ -749,6 +749,48 @@ class ClearResultTests(TestCase):
         self.assertEqual(election_service.addresses_to_reset().filter(pk=address.pk).count(), 1)
 
 
+class AbsentRetryDelayTests(TestCase):
+    def test_absent_address_comes_back_a_month_later(self):
+        from datetime import timedelta
+
+        from django.contrib.gis.geos import Point
+        from django.test import Client
+        from django.utils import timezone
+
+        from accounts.models import User
+        from canvassing.models import Tour, TourStop
+        from canvassing.services.tours import _to_visit
+
+        voter_list = VoterList.objects.create(name="LEC absent")
+        organization = Organization.objects.create(code="absent", name="Absent", voter_list=voter_list)
+        user = User.objects.create_user(email="a@demo.test", organization=organization, is_approved=True)
+        common = {"voter_list": voter_list, "zip_code": "10115", "city": "Berlin", "location": Point(13.4, 52.5)}
+        leaflet = Address.objects.create(name="X", address="Rue 1", status=Status.PLANNED, visit_planned_by=user, **common)
+        closed = Address.objects.create(name="Y", address="Rue 2", status=Status.PLANNED, visit_planned_by=user, **common)
+        tour = Tour.objects.create(user=user, organization=organization, kind=Tour.Kind.FREE, status=Tour.TourStatus.ACTIVE, start_point=Point(13.4, 52.5))
+        stops = {a: TourStop.objects.create(tour=tour, address=a, position=i) for i, a in enumerate((leaflet, closed))}
+        client = Client()
+        client.force_login(user)
+        url = f"/api/tours/{tour.id}/results/"
+        for address, detail in ((leaflet, "leaflet"), (closed, "mailbox_inaccessible")):
+            response = client.post(
+                url, {"stop_ids": [stops[address].id], "result": "address_to_retry", "absent_detail": detail},
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+
+        # Out of the tours right after…
+        self.assertFalse(_to_visit(user).exists())
+        # …and back a month later.
+        Address.objects.update(retry_after=timezone.now() - timedelta(minutes=1))
+        self.assertEqual(set(_to_visit(user)), {leaflet, closed})
+
+        # A new election starts over: no wait.
+        Address.objects.update(retry_after=timezone.now() + timedelta(days=10))
+        election_service.set_current(Election.objects.create(name="Élection test absent"))
+        self.assertEqual(set(_to_visit(user)), {leaflet, closed})
+
+
 class BrevoBackendTests(SimpleTestCase):
     def test_email_is_posted_to_brevo(self):
         from django.core.mail import EmailMultiAlternatives

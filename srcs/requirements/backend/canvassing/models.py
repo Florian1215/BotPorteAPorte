@@ -67,7 +67,15 @@ def address_key(name: str, first_names: str, address: str, zip_code: str, city: 
     return "k:" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:40]
 
 
-class ActiveAddressManager(models.Manager):
+class AddressQuerySet(models.QuerySet):
+    def available(self):
+        """Free to be put in a tour right now: to visit, and not waiting after a "personne absente"."""
+        return self.filter(status=Status.TO_VISIT).filter(
+            models.Q(retry_after__isnull=True) | models.Q(retry_after__lte=timezone.now())
+        )
+
+
+class ActiveAddressManager(models.Manager.from_queryset(AddressQuerySet)):
     def get_queryset(self):
         return super().get_queryset().filter(disabled_at__isnull=True)
 
@@ -86,6 +94,8 @@ class Address(models.Model):
     location = models.PointField(srid=4326)
     status = models.IntegerField(choices=Status.choices, default=Status.TO_VISIT, db_index=True)
     visit_planned_at = models.DateTimeField(null=True, blank=True)
+    # After "personne absente" (leaflet left or mailbox inaccessible): out of the tours until then.
+    retry_after = models.DateTimeField("à repasser à partir du", null=True, blank=True)
     visit_planned_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -101,7 +111,7 @@ class Address(models.Model):
     source_address = models.CharField("adresse d'origine", max_length=512, blank=True, default="")
 
     objects = ActiveAddressManager()
-    all_objects = models.Manager()
+    all_objects = models.Manager.from_queryset(AddressQuerySet)()
 
     class Meta:
         verbose_name = "adresse"

@@ -142,6 +142,8 @@ ARCGIS_API_KEY = env("ARCGIS_API_KEY")
 CANVASSING_MAX_STOPS = int(env("CANVASSING_MAX_STOPS", "250"))
 CANVASSING_TOUR_TIMEOUT_HOURS = int(env("CANVASSING_TOUR_TIMEOUT_HOURS", "24"))
 CANVASSING_DRAFT_TIMEOUT_HOURS = 2
+# "Personne absente" (leaflet left or mailbox out of reach): the address leaves the tours for this many days.
+CANVASSING_RETRY_DELAY_DAYS = int(env("CANVASSING_RETRY_DELAY_DAYS", "30"))
 # Every day at this local time (HH:MM, TIME_ZONE), the `scheduler` service closes all tours still open.
 CANVASSING_TOURS_CLOSE_TIME = env("CANVASSING_TOURS_CLOSE_TIME", "06:00")
 

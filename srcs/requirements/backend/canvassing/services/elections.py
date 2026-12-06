@@ -56,6 +56,8 @@ def set_current(election: Election) -> int:
     reset = Address.all_objects.filter(pk__in=addresses_to_reset().values("pk")).update(
         status=Status.TO_VISIT, visit_planned_by=None, visit_planned_at=None
     )
+    # The month of wait after "personne absente" only holds within an election.
+    Address.all_objects.filter(retry_after__isnull=False).update(retry_after=None)
     enforce_kept_results()
     return reset
 

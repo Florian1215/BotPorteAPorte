@@ -1,3 +1,5 @@
+import { queryClient } from "./queryClient";
+
 export class ApiError extends Error {
   status: number;
   data: unknown;
@@ -44,6 +46,8 @@ export async function api<T>(path: string, { method = "GET", body, query }: Opti
     credentials: "same-origin",
     body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   });
+  // A write may change what any cached GET returned (counts, lists, the user…): refresh them on next use.
+  if (method !== "GET" && response.ok) void queryClient.invalidateQueries();
   if (response.status === 204) return undefined as T;
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, data);

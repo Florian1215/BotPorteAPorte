@@ -5,6 +5,7 @@ import { Circle, GeoJSON } from "react-leaflet";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
+import { useApi } from "../api/query";
 import ActiveTourAlert, { activeTourId } from "../components/ActiveTourAlert";
 import type { Area, LatLon, Tour } from "../api/types";
 import LocationStatus from "../components/LocationStatus";
@@ -32,7 +33,6 @@ export default function PredefinedTour() {
   const [params] = useSearchParams();
   const zone = Number(params.get("zone")) || null;
   const geo = useGeo();
-  const [areas, setAreas] = useState<Area[] | null>(null);
   const [selected, setSelected] = useState<Area | null>(null);
   const [start, setStart] = useState<LatLon | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,26 +68,23 @@ export default function PredefinedTour() {
     else if (geo.status === "error") setOrigin(null);
   }, [here, geo.status, origin]);
 
+  // Cached per URL: a radius / point already searched shows its zones at once, without a new request.
+  const areasQuery: Record<string, number> = {};
+  if (zone) areasQuery.zone = zone;
+  if (origin) Object.assign(areasQuery, { lat: origin.lat, lon: origin.lon, radius_km: radius });
+  const areasRequest = useApi<Area[]>("/areas/", areasQuery, { enabled: origin !== undefined });
+  const areas = areasRequest.data ?? null;
+  const areasError = areasRequest.error ? errorMessage(areasRequest.error) : null;
+  // A zone picked on the zones map (?zone=): open it once the list is there (once, not again after "back").
+  const openedZone = useRef<number | null>(null);
   useEffect(() => {
-    if (origin === undefined) return;
-    const query: Record<string, number> = {};
-    if (zone) query.zone = zone;
-    if (origin) Object.assign(query, { lat: origin.lat, lon: origin.lon, radius_km: radius });
-    let cancelled = false;
-    setAreas(null);
-    setError(null);
-    api<Area[]>("/areas/", { query })
-      .then((list) => {
-        if (cancelled) return;
-        setAreas(list);
-        const picked = zone ? list.find((a) => a.id === zone) : undefined;
-        if (picked) setSelected(picked);
-      })
-      .catch((e) => !cancelled && setError(errorMessage(e)));
-    return () => {
-      cancelled = true;
-    };
-  }, [zone, origin, radius]);
+    if (!zone || !areas || openedZone.current === zone) return;
+    const picked = areas.find((a) => a.id === zone);
+    if (picked) {
+      openedZone.current = zone;
+      setSelected(picked);
+    }
+  }, [zone, areas]);
   // Start point: the device position as soon as it is known (also for a zone picked from the zones map).
   useEffect(() => {
     if (selected && here && !start) setStart(here);
@@ -166,8 +163,8 @@ export default function PredefinedTour() {
           action={origin && <RadiusPicker value={radius} onChange={pickRadius} />}
         >
           {origin === undefined && <LocationStatus geo={geo} onRetry={geo.retry} />}
-          {origin !== undefined && !areas && !error && <Loading />}
-          {error && <Alert>{error}</Alert>}
+          {origin !== undefined && !areas && !areasError && <Loading />}
+          {areasError && <Alert>{areasError}</Alert>}
           {areas?.length === 0 && (
             <EmptyState icon={MapPinned} title={origin ? `Aucune zone à moins de ${radius} km` : "Aucune zone préparée"}>
             </EmptyState>

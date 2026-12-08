@@ -165,15 +165,38 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
               <ElectionPicker />
             </div>
           )}
-          <button
-            onClick={() => logout().then(() => navigate("/login"))}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"
-          >
-            <LogOut className="size-5" />
-            Déconnexion
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => logout().then(() => navigate("/login"))}
+              className="flex flex-1 items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"
+            >
+              <LogOut className="size-5" />
+              Déconnexion
+            </button>
+            {user?.is_staff && (
+              <a
+                href="/admin/"
+                aria-label="Administration Django"
+                title="Administration Django"
+                className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 transition hover:bg-brand-600 hover:text-white active:bg-brand-600 active:text-white"
+              >
+                <DjangoIcon className="size-7" />
+              </a>
+            )}
+          </div>
         </div>
     </>
+  );
+}
+
+/** Django mark: just the "dj" letters, in currentColor (the button provides the background). */
+function DjangoIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden>
+      <text x="16" y="21.5" textAnchor="middle" fill="currentColor" fontFamily="Helvetica, Arial, sans-serif" fontSize="17" fontWeight="700" letterSpacing="-0.5">
+        dj
+      </text>
+    </svg>
   );
 }
 

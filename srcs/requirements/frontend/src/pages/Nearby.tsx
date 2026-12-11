@@ -5,7 +5,7 @@ import { api, errorMessage } from "../api/client";
 import type { LatLon, NearbyResponse } from "../api/types";
 import LocationStatus from "../components/LocationStatus";
 import { FitBounds, MapClick, MapLayers, PinMarker } from "../components/map";
-import { Alert, Chips, Sheet, Spinner } from "../components/ui";
+import { Alert, Sheet, Spinner, StepSlider } from "../components/ui";
 import { useGeo } from "../hooks/useGeolocation";
 import { NEARBY_RADIUS_OPTIONS_KM, formatKm } from "../lib/constants";
 
@@ -81,7 +81,7 @@ export default function Nearby() {
       </MapLayers>
 
       <Sheet title="Adresses alentours" subtitle={subtitle}>
-        <Chips options={NEARBY_RADIUS_OPTIONS_KM} value={radius} onChange={setRadius} format={formatKm} />
+        <StepSlider options={NEARBY_RADIUS_OPTIONS_KM} value={radius} onChange={setRadius} format={formatKm} label="Rayon" />
         {!center && <LocationStatus geo={geo} onRetry={geo.retry} />}
         {data?.truncated && (
           <p className="text-xs text-zinc-500">Seules les {data.addresses.length} plus proches sont affichées sur la carte.</p>

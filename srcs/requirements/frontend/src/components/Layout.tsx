@@ -1,4 +1,4 @@
-import { Building2, ChevronRight, FileSpreadsheet, Footprints, Globe, History, House, LandPlot, LogOut, type LucideIcon, Menu, Trophy, UserCheck, Users, UsersRound, X } from "lucide-react";
+import { Building2, ChevronRight, History, House, LandPlot, LogOut, type LucideIcon, Menu, ShieldCheck, Trophy, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -9,7 +9,6 @@ import { GeoContext, lastKnownPosition, useGeolocation } from "../hooks/useGeolo
 import { useIsDesktop } from "../hooks/useIsDesktop";
 import { usePendingCount } from "../hooks/usePendingCount";
 import { ROLE_LABEL } from "../lib/constants";
-import ElectionPicker from "./ElectionPicker";
 import { MapLayers, UserPosition } from "./map";
 import { OrgLogo } from "./organization";
 import { FloatingButton } from "./ui";
@@ -111,14 +110,10 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
   const { pathname } = useLocation();
 
   const management = [
-    user?.can_validate && !user.can_manage_organization && { to: "/members", icon: UserCheck, label: "Inscriptions à valider", badge: pending },
-    user?.can_manage_organization && { to: "/members", icon: Users, label: "Membres", badge: pending },
+    (user?.can_validate || user?.can_manage_organization) && { to: "/members", icon: Users, label: "Membres", badge: pending },
     user?.can_manage_organization && { to: "/organization", icon: Building2, label: "Mon organisation" },
-    user?.organization && (user.can_manage_organization || user.is_site_admin) && { to: "/areas", icon: LandPlot, label: "Zones" },
-    user?.is_site_admin && { to: "/organizations", icon: Globe, label: "Toutes les organisations" },
-    user?.is_site_admin && { to: "/users", icon: UsersRound, label: "Utilisateurs" },
-    user?.is_site_admin && { to: "/lec", icon: FileSpreadsheet, label: "LEC" },
-    user?.is_site_admin && { to: "/tours", icon: Footprints, label: "Tournées" },
+    user?.organization && (user.can_manage_organization || user.is_administrator) && { to: "/areas", icon: LandPlot, label: "Zones" },
+    user?.is_administrator && { to: "/administration", icon: ShieldCheck, label: "Administration" },
   ].filter(Boolean) as MenuItem[];
   const items = user?.can_canvass ? MENU : [];
   const initials = (user?.first_name || user?.email || "?").trim().charAt(0).toUpperCase();
@@ -155,48 +150,20 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
           ))}
           {management.length > 0 && <li className="px-3 pt-5 pb-1.5 text-xs font-semibold text-zinc-400">Gestion</li>}
           {management.map((item) => (
-            <MenuLink key={item.to + item.label} item={item} active={pathname === item.to || (item.to === "/users" && pathname.startsWith("/users/"))} onClick={onClose} />
+            <MenuLink key={item.to + item.label} item={item} active={pathname === item.to || (item.to === "/administration" && pathname.startsWith("/administration/"))} onClick={onClose} />
           ))}
         </ul>
 
         <div className="border-t border-zinc-950/5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          {user?.is_site_admin && (
-            <div className="mb-2 border-b border-zinc-950/5 pb-2">
-              <ElectionPicker />
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => logout().then(() => navigate("/login"))}
-              className="flex flex-1 items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"
-            >
-              <LogOut className="size-5" />
-              Déconnexion
-            </button>
-            {user?.is_staff && (
-              <a
-                href="/admin/"
-                aria-label="Administration Django"
-                title="Administration Django"
-                className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 transition hover:bg-brand-600 hover:text-white active:bg-brand-600 active:text-white"
-              >
-                <DjangoIcon className="size-7" />
-              </a>
-            )}
-          </div>
+          <button
+            onClick={() => logout().then(() => navigate("/login"))}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"
+          >
+            <LogOut className="size-5" />
+            Déconnexion
+          </button>
         </div>
     </>
-  );
-}
-
-/** Django mark: just the "dj" letters, in currentColor (the button provides the background). */
-function DjangoIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <text x="16" y="21.5" textAnchor="middle" fill="currentColor" fontFamily="Helvetica, Arial, sans-serif" fontSize="17" fontWeight="700" letterSpacing="-0.5">
-        dj
-      </text>
-    </svg>
   );
 }
 

@@ -1,6 +1,6 @@
 from django.contrib import admin, messages
 
-from .models import LoginCode, Organization, TemporaryAccess, User, VoterList
+from .models import Circonscription, LoginCode, Organization, TemporaryAccess, User, VoterList
 
 
 @admin.register(VoterList)
@@ -9,9 +9,15 @@ class VoterListAdmin(admin.ModelAdmin):
     search_fields = ["name"]
 
 
+@admin.register(Circonscription)
+class CirconscriptionAdmin(admin.ModelAdmin):
+    list_display = ["number", "name", "countries", "created_at"]
+
+
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
-    list_display = ["name", "code", "city", "voter_list", "radius_km", "created_at"]
+    list_display = ["name", "code", "city", "circonscription", "voter_list", "radius_km", "created_at"]
+    list_filter = ["circonscription"]
     search_fields = ["name", "code"]
     prepopulated_fields = {"code": ["name"]}
 

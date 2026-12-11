@@ -67,7 +67,7 @@ def send_login_code(request, email: str, code: str, token: str, organization: Or
 def send_invitation(
     request, email: str, organization: Organization, invited_by: str, role_label: str | None = None, access_until=None
 ) -> None:
-    """`role_label`: shown when the person is not a plain militant·e ("comme Responsable d'organisation").
+    """`role_label`: shown when the person is not a plain militant·e ("comme Responsable GA").
 
     The link logs in directly (the email and the organization are known): the person only gives their name and
     accepts the confidentiality agreement. Single use, valid `INVITATION_LINK_TTL_DAYS`; afterwards, the usual login.

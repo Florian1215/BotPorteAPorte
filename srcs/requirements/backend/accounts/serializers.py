@@ -4,15 +4,62 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
 
-from .models import Organization, Role, TemporaryAccess, User, VoterList, normalize_email
+from .models import Circonscription, Organization, Role, TemporaryAccess, User, VoterList, normalize_email
+
+
+class CirconscriptionSerializer(serializers.ModelSerializer):
+    """A constituency, for the site admins: with how many organizations belong to it."""
+
+    label = serializers.CharField(read_only=True)
+    n_organizations = serializers.IntegerField(read_only=True, required=False)
+
+    class Meta:
+        model = Circonscription
+        fields = ["id", "number", "name", "label", "countries", "n_organizations"]
+
+    def validate_number(self, value: int) -> int:
+        if not 1 <= value <= 99:
+            raise serializers.ValidationError("Numéro entre 1 et 99.")
+        if Circonscription.objects.filter(number=value).exclude(pk=getattr(self.instance, "pk", None)).exists():
+            raise serializers.ValidationError("Cette circonscription existe déjà.")
+        return value
+
+    def validate_name(self, value: str) -> str:
+        return " ".join(value.split())
+
+    def validate_countries(self, value) -> list[str]:
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Liste de codes pays.")
+        codes = []
+        for item in value:
+            code = str(item).strip().upper()
+            if len(code) != 2 or not code.isalpha():
+                raise serializers.ValidationError(f"« {item} » : code pays à 2 lettres (ex. DE, AT, PL).")
+            if code not in codes:
+                codes.append(code)
+        taken = {
+            code: other
+            for other in Circonscription.objects.exclude(pk=getattr(self.instance, "pk", None))
+            for code in other.countries
+        }
+        clash = [f"{code} ({taken[code].label})" for code in codes if code in taken]
+        if clash:
+            raise serializers.ValidationError(f"Déjà dans une autre circonscription : {', '.join(clash)}.")
+        return codes
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
     logo_url = serializers.CharField(read_only=True)
+    circonscription_label = serializers.CharField(source="circonscription.label", read_only=True, default=None)
+    circonscription_number = serializers.IntegerField(source="circonscription.number", read_only=True, default=None)
 
     class Meta:
         model = Organization
-        fields = ["code", "name", "country_code", "city", "city_lat", "city_lon", "logo_url"]
+        fields = [
+            "code", "name", "country_code", "city", "city_lat", "city_lon", "logo_url", "circonscription",
+            "circonscription_label", "circonscription_number",
+        ]
+        read_only_fields = ["circonscription"]
 
 
 class OrganizationAdminSerializer(OrganizationSerializer):
@@ -42,7 +89,8 @@ class OrganizationAdminSerializer(OrganizationSerializer):
             "radius_km",
             "voter_list_shared",
         ]
-        read_only_fields = ["code"]
+        # The constituency comes from the URL the organization is created from (/circo<number>/).
+        read_only_fields = ["code", "circonscription"]
 
     def get_voter_list_shared(self, organization) -> bool:
         if organization.voter_list_id is None:
@@ -180,14 +228,17 @@ class SiteUserSerializer(serializers.ModelSerializer):
     role = serializers.CharField(source="effective_role", read_only=True)
     organization_name = serializers.CharField(source="organization.name", read_only=True, default=None)
     organization_logo_url = serializers.CharField(source="organization.logo_url", read_only=True, default=None)
+    organization_code = serializers.CharField(source="organization.code", read_only=True, default=None)
     organization = serializers.SlugRelatedField(slug_field="code", read_only=True)
     n_accesses = serializers.IntegerField(read_only=True, required=False)
+    n_doors = serializers.IntegerField(read_only=True, required=False)
 
     class Meta:
         model = User
         fields = [
             "id", "email", "first_name", "last_name", "role", "is_approved", "suspended_at", "access_until",
-            "organization", "organization_name", "organization_logo_url", "date_joined", "last_login", "n_accesses",
+            "organization", "organization_name", "organization_logo_url", "organization_code", "date_joined", "last_login", "n_accesses",
+            "n_doors",
         ]
 
 
@@ -198,10 +249,14 @@ class MeSerializer(serializers.ModelSerializer):
     can_validate = serializers.BooleanField(read_only=True)
     can_manage_organization = serializers.BooleanField(read_only=True)
     is_site_admin = serializers.BooleanField(read_only=True)
+    # The administration panel: site admins and circo admins (theirs only).
+    is_circo_admin = serializers.BooleanField(read_only=True)
+    is_administrator = serializers.BooleanField(read_only=True)
     # Running and coming temporary accesses (shown on the home page).
     temporary_accesses = serializers.SerializerMethodField()
     # The current organization has an imported voter list (LEC): otherwise a warning on the home page.
     has_voter_list = serializers.SerializerMethodField()
+    # Site admins: the constituency of the admin lists.
 
     class Meta:
         model = User
@@ -218,6 +273,8 @@ class MeSerializer(serializers.ModelSerializer):
             "can_validate",
             "can_manage_organization",
             "is_site_admin",
+            "is_circo_admin",
+            "is_administrator",
             "organization",
             "navigation_app",
             "route_display",
@@ -303,6 +360,12 @@ class MemberCreateSerializer(serializers.Serializer):
             if not today <= value <= today + timedelta(days=90):
                 raise serializers.ValidationError("Choisis un jour entre aujourd'hui et dans 3 mois.")
         return value
+
+    def validate(self, attrs):
+        # A one-day access is a plain militant·e, never a role.
+        if attrs.get("access_day") and attrs.get("role", Role.MILITANT) != Role.MILITANT:
+            raise serializers.ValidationError({"role": "Un accès d'une journée est forcément militant·e."})
+        return attrs
 
 
 class MemberUpdateSerializer(serializers.Serializer):

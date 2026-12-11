@@ -441,3 +441,23 @@ class AddressImport(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class ZoneRecommendation(models.Model):
+    """A responsable recommends a zone (polling district) to a militant of their GA: shown on the militant's home
+    page until they prepare a tour there or dismiss it."""
+
+    district = models.ForeignKey(District, on_delete=models.CASCADE, related_name="recommendations", verbose_name="zone")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="zone_recommendations", verbose_name="militant·e"
+    )
+    recommended_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+", verbose_name="recommandée par"
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "zone recommandée"
+        verbose_name_plural = "zones recommandées"
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["district", "user"], name="zone_recommendation_unique")]

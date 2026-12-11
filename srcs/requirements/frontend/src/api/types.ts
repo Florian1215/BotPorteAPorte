@@ -10,6 +10,20 @@ export type Organization = {
   city_lat: number | null;
   city_lon: number | null;
   logo_url: string | null;
+  /** Constituency of the French abroad the organization canvasses for ("7e circonscription"). */
+  circonscription: number;
+  circonscription_label: string | null;
+  circonscription_number: number | null;
+};
+
+/** A constituency of the French abroad (site admins): its countries pick the default one of a new organization. */
+export type Circonscription = {
+  id: number;
+  number: number;
+  name: string;
+  label: string;
+  countries: string[];
+  n_organizations?: number;
 };
 
 export type City = { name: string; region: string; country: string; country_code: string; lat: number; lon: number };
@@ -51,7 +65,7 @@ export type VoterList = {
   organizations: { code: string; name: string; city: string }[];
 };
 
-export type Role = "militant" | "experienced" | "manager" | "admin";
+export type Role = "militant" | "experienced" | "manager" | "circo_admin" | "admin";
 
 export type User = {
   id: number;
@@ -66,7 +80,12 @@ export type User = {
   can_validate: boolean;
   can_manage_organization: boolean;
   is_site_admin: boolean;
+  /** Administers the constituency of their organization only (no Django admin, no switching). */
+  is_circo_admin: boolean;
+  /** Has the administration panel (site admin or circo admin). */
+  is_administrator: boolean;
   organization: Organization | null;
+  /** Site admins: the constituency the admin lists show. */
   /** App opened when tapping an address during a tour. */
   navigation_app: NavigationApp;
   /** Tour map: walking route along the streets, or straight lines between the doors. */
@@ -119,10 +138,14 @@ export type SiteUser = {
   organization: string | null;
   organization_name: string | null;
   organization_logo_url: string | null;
+  /** Code of the organization (link to its page). */
+  organization_code?: string | null;
   date_joined: string;
   last_login: string | null;
   /** Temporary accesses running or coming. */
   n_accesses: number;
+  /** Doors knocked in all (every election). */
+  n_doors?: number;
 };
 
 /** A LEC with addresses in a zone. */
@@ -471,8 +494,9 @@ export type FreeTourPreview = {
 
 /** One tour of the history (GET /tours/history/). */
 export type TourHistoryItem = {
+  /** Negative for an outing of the old Telegram bot (kind "bot"): rebuilt from its visits, cannot be opened. */
   id: number;
-  kind: "free" | "predefined";
+  kind: "free" | "predefined" | "bot";
   status: "active" | "completed";
   started_at: string;
   ended_at: string | null;
@@ -487,4 +511,5 @@ export type TourHistoryItem = {
   distance_m: number | null;
 };
 
-export type TourHistoryPage = { tours: TourHistoryItem[]; next_offset: number | null };
+/** `next_offset`: "<web tours>,<bot outings>" already shown, to send back as ?offset=. */
+export type TourHistoryPage = { tours: TourHistoryItem[]; next_offset: string | null };

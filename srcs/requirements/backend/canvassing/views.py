@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import timedelta
 
 from django.contrib.gis.geos import Polygon
@@ -7,13 +8,14 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Role, User
-from accounts.permissions import IsCanvasser, IsSiteAdmin
+from accounts.manage_views import administered_voter_list
+from accounts.models import Circonscription, Organization, Role, User
+from accounts.permissions import IsAdministrator, IsCanvasser, IsSiteAdmin
 
 from .models import (
     SUCCESS_RESULTS,
@@ -27,6 +29,7 @@ from .models import (
     Visit,
     VisitResult,
     ZoneCity,
+    ZoneRecommendation,
 )
 from .serializers import (
     CreateTourSerializer,
@@ -40,7 +43,7 @@ from .serializers import (
     with_outline,
     tour_to_dict,
 )
-from .services import packs
+from .services import bot_history, packs
 from .services import districts as district_service
 from .services import elections as election_service
 from .services import scoring
@@ -89,62 +92,89 @@ class TourListView(CanvasserView):
             }:
                 raise Http404
             tour = tour_service.prepare_predefined_tour(request.user, area, data["start"])
+            # The zone recommended to them is being done: off their home page.
+            ZoneRecommendation.objects.filter(user=request.user, district=area).delete()
         return Response(tour_to_dict(tour), status=status.HTTP_201_CREATED)
 
 
 TOUR_HISTORY_PAGE = 30
 
 
+def tour_history_row(tour) -> dict:
+    results = {r.value: getattr(tour, f"n_{r.value}") for r in VisitResult}
+    return {
+        "id": tour.id,
+        "kind": tour.kind,
+        "status": tour.status,
+        "started_at": tour.started_at or tour.created_at,
+        "ended_at": tour.ended_at,
+        "user": {"id": tour.user_id, "name": tour.user.display_name},
+        "organization": {"code": tour.organization.code, "name": tour.organization.name},
+        "area": tour.area.name if tour.area_id else None,
+        "city": tour.city or "",
+        "n_stops": tour.n_stops,
+        "doors": sum(results.values()),
+        "success": sum(results[r.value] for r in SUCCESS_RESULTS),
+        "results": results,
+        "distance_m": tour.route_distance_m,
+    }
+
+
 class TourHistoryView(APIView):
-    """Tours done (started), newest first, TOUR_HISTORY_PAGE at a time (?offset=).
+    """Tours done (started), newest first, TOUR_HISTORY_PAGE at a time, with the outings of the old Telegram bot
+    (`services/bot_history.py`, kind "bot") among them.
 
     ?scope=mine (default): the user's own tours. ?scope=all: every tour of the site (site admins only).
+    ?offset=: "<web tours>,<bot outings>" already shown (the `next_offset` of the previous page).
     """
 
     def get(self, request):
         user = request.user
         scope = request.query_params.get("scope", "mine")
-        if not user.is_authenticated or not (user.can_canvass or user.is_site_admin):
+        if not user.is_authenticated or not (user.can_canvass or user.is_administrator):
             raise PermissionDenied
-        if scope == "all" and not user.is_site_admin:
+        if scope == "all" and not user.is_administrator:
             raise PermissionDenied("Réservé aux administrateur·rices du site.")
         try:
-            offset = max(0, int(request.query_params.get("offset", 0)))
+            parts = [max(0, int(p)) for p in str(request.query_params.get("offset", "0")).split(",")]
         except ValueError:
-            offset = 0
+            parts = [0]
+        tour_offset, bot_offset = (parts + [0])[:2]
+
         queryset = Tour.objects.exclude(status=Tour.TourStatus.DRAFT)
+        visits = bot_history.bot_visits()
         if scope != "all":
             queryset = queryset.filter(user=user)
+            visits = visits.filter(user=user)
+        else:
+            # Site admins: the tours of the constituency of the page (/circo<number>/).
+            circonscription = Circonscription.from_request(request)
+            if circonscription is not None:
+                queryset = queryset.filter(organization__circonscription=circonscription)
+                lists = Organization.objects.filter(circonscription=circonscription).values("voter_list_id")
+                visits = visits.filter(address__voter_list_id__in=lists)
         first_city = TourStop.objects.filter(tour=OuterRef("pk")).order_by("position").values("address__city")[:1]
         counts = {r.value: Count("stops", filter=Q(stops__result=r.value)) for r in VisitResult}
-        tours = list(
-            queryset.select_related("user", "organization", "area")
+        tours = [
+            tour_history_row(tour)
+            for tour in queryset.select_related("user", "organization", "area")
             .annotate(n_stops=Count("stops"), city=Subquery(first_city), **{f"n_{k}": v for k, v in counts.items()})
-            .order_by("-started_at", "-created_at")[offset : offset + TOUR_HISTORY_PAGE + 1]
-        )
-        has_more = len(tours) > TOUR_HISTORY_PAGE
-        rows = []
-        for tour in tours[:TOUR_HISTORY_PAGE]:
-            results = {r.value: getattr(tour, f"n_{r.value}") for r in VisitResult}
-            rows.append(
-                {
-                    "id": tour.id,
-                    "kind": tour.kind,
-                    "status": tour.status,
-                    "started_at": tour.started_at or tour.created_at,
-                    "ended_at": tour.ended_at,
-                    "user": {"id": tour.user_id, "name": tour.user.display_name},
-                    "organization": {"code": tour.organization.code, "name": tour.organization.name},
-                    "area": tour.area.name if tour.area_id else None,
-                    "city": tour.city or "",
-                    "n_stops": tour.n_stops,
-                    "doors": sum(results.values()),
-                    "success": sum(results[r.value] for r in SUCCESS_RESULTS),
-                    "results": results,
-                    "distance_m": tour.route_distance_m,
-                }
-            )
-        return Response({"tours": rows, "next_offset": offset + TOUR_HISTORY_PAGE if has_more else None})
+            .order_by("-started_at", "-created_at")[tour_offset : tour_offset + TOUR_HISTORY_PAGE + 1]
+        ]
+        outings = bot_history.outings(visits)[bot_offset : bot_offset + TOUR_HISTORY_PAGE + 1]
+
+        # Merge both lists, newest first.
+        rows, i, j = [], 0, 0
+        while len(rows) < TOUR_HISTORY_PAGE and (i < len(tours) or j < len(outings)):
+            if j >= len(outings) or (i < len(tours) and tours[i]["started_at"] >= outings[j]["started_at"]):
+                rows.append(tours[i])
+                i += 1
+            else:
+                rows.append(outings[j])
+                j += 1
+        has_more = i < len(tours) or j < len(outings)
+        next_offset = f"{tour_offset + i},{bot_offset + j}" if has_more else None
+        return Response({"tours": rows, "next_offset": next_offset})
 
 
 class FreeTourPreviewView(CanvasserView):
@@ -299,7 +329,7 @@ class DistrictManagerView(CanvasserView):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not (request.user.can_manage_organization or request.user.is_site_admin):
+        if not (request.user.can_manage_organization or request.user.is_administrator):
             raise PermissionDenied("Réservé aux responsables de l'organisation.")
         if request.user.organization_id is None:
             raise PermissionDenied("Choisis d'abord une organisation.")
@@ -711,6 +741,49 @@ class OrganizationOverviewView(CanvasserView):
         )
 
 
+OVERVIEW_POINTS_LIMIT = 5000
+
+
+class CirconscriptionOverviewView(APIView):
+    """Administration → Général: progress of the canvassing of the constituency of the page (/circo<number>/) for
+    the current election. Its addresses are those of the LECs its organizations depend on; the map gets the doors
+    knocked (positions and result only, the latest first)."""
+
+    permission_classes = [IsAdministrator]
+
+    def get(self, request):
+        circonscription = Circonscription.from_request(request)
+        organizations = Organization.objects.filter(circonscription=circonscription)
+        lists = organizations.exclude(voter_list__isnull=True).values("voter_list_id")
+        addresses = Address.objects.filter(voter_list_id__in=lists)
+        counts = dict(addresses.values_list("status").annotate(n=Count("id")).order_by())
+        election = Election.current()
+        visits = Visit.objects.filter(address__voter_list_id__in=lists, election=election) if election else Visit.objects.none()
+        by_result = dict(visits.values_list("result").annotate(n=Count("id")).order_by())
+        since = timezone.now() - timedelta(days=7)
+        points = [
+            [round(v.address.location.y, 5), round(v.address.location.x, 5), v.result]
+            for v in visits.select_related("address").only("result", "address__location").order_by("-created_at")[
+                :OVERVIEW_POINTS_LIMIT
+            ]
+        ]
+        return Response(
+            {
+                "circonscription": circonscription.number if circonscription else None,
+                "election": election.name if election else None,
+                "n_organizations": organizations.count(),
+                "addresses": sum(counts.values()),
+                "to_visit": counts.get(Status.TO_VISIT, 0),
+                "doors_knocked": sum(by_result.values()),
+                "doors_by_result": {r.value: by_result.get(r.value, 0) for r in VisitResult},
+                "doors_last_week": visits.filter(created_at__gte=since).count(),
+                "militants": visits.exclude(user__isnull=True).values("user_id").distinct().count(),
+                "points": points,
+                "truncated": len(points) < sum(by_result.values()),
+            }
+        )
+
+
 # --------------------------------------------------------------------------- site administration (elections)
 
 
@@ -726,9 +799,11 @@ def election_to_dict(election: Election, n_visits: int = 0) -> dict:
 
 
 class SiteElectionListView(APIView):
-    """Elections of the whole site (administrateur·rices du site): list, create."""
+    """Elections of the whole site: list (every administrator), create (site admins only: one election for every
+    constituency)."""
 
-    permission_classes = [IsSiteAdmin]
+    def get_permissions(self):
+        return [IsAdministrator() if self.request.method == "GET" else IsSiteAdmin()]
 
     def get(self, request):
         elections = Election.objects.annotate(n_visits=Count("visits"))
@@ -806,23 +881,30 @@ class ZoneCityListView(APIView):
     """Site admins: zones of cities without organization on a LEC (for the temporary accesses there).
     GET: those cities and the packs; POST {pack}: import (or re-import) a city pack on the LEC."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request, pk):
         from accounts.models import VoterList
 
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        from accounts.models import Organization
+
+        voter_list = administered_voter_list(request, pk)
+        # Only the cities without a GA: those with one have their own zones (the GA's).
+        with_ga = {
+            packs.nearest(lat, lon)
+            for lat, lon in Organization.objects.filter(city_lat__isnull=False).values_list("city_lat", "city_lon")
+        }
         return Response(
             {
                 "cities": [zone_city_to_dict(c) for c in voter_list.zone_cities.all()],
-                "packs": sorted((p.to_dict() for p in packs.PACKS.values()), key=lambda p: p["city"]),
+                "packs": sorted((p.to_dict() for p in packs.PACKS.values() if p.key not in with_ga), key=lambda p: p["city"]),
             }
         )
 
     def post(self, request, pk):
         from accounts.models import VoterList
 
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        voter_list = administered_voter_list(request, pk)
         pack = packs.PACKS.get(request.data.get("pack") or "")
         if pack is None:
             return error("Pack inconnu.")
@@ -840,8 +922,144 @@ class ZoneCityListView(APIView):
 
 
 class ZoneCityDetailView(APIView):
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def delete(self, request, pk):
-        get_object_or_404(ZoneCity, pk=pk).delete()  # its districts with it (the tours keep their stops)
+        city = get_object_or_404(ZoneCity, pk=pk)
+        administered_voter_list(request, city.voter_list_id)  # circo admins: only on a LEC of their constituency
+        city.delete()  # its districts with it (the tours keep their stops)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --------------------------------------------------------------------------- zones recommended to a militant
+
+
+def recommendable_district(request, pk: int) -> District:
+    """A zone of the responsable's own GA (the zones map shows only those)."""
+    me = request.user
+    if not (me.can_manage_organization or me.is_administrator):
+        raise PermissionDenied("Réservé aux responsables du groupe d'action.")
+    return get_object_or_404(District, pk=pk, organization_id=me.organization_id)
+
+
+class ZoneRecommendView(CanvasserView):
+    """The members of the GA a zone can be recommended to (GET), recommend it to one (POST {user_id}) or take the
+    recommendation back (DELETE ?user_id=)."""
+
+    def get(self, request, pk):
+        district = recommendable_district(request, pk)
+        # Recommended: still on their home page (for a day, see MyRecommendationsView).
+        since = timezone.now() - timedelta(days=RECOMMENDATION_DAYS)
+        recommended = set(district.recommendations.filter(created_at__gte=since).values_list("user_id", flat=True))
+        members = (
+            User.objects.filter(organization_id=request.user.organization_id, is_active=True, is_approved=True)
+            .exclude(pk=request.user.pk)
+            .order_by("first_name", "last_name", "email")
+        )
+        return Response(
+            [{"id": m.id, "name": m.display_name, "role": m.effective_role, "recommended": m.id in recommended} for m in members]
+        )
+
+    def member(self, request):
+        try:
+            user_id = int(request.data.get("user_id") if request.method == "POST" else request.query_params.get("user_id"))
+        except (TypeError, ValueError):
+            raise ValidationError({"user_id": "Choisis un·e militant·e."})
+        return get_object_or_404(
+            User, pk=user_id, organization_id=request.user.organization_id, is_active=True, is_approved=True
+        )
+
+    def post(self, request, pk):
+        district = recommendable_district(request, pk)
+        member = self.member(request)
+        ZoneRecommendation.objects.update_or_create(
+            district=district, user=member, defaults={"recommended_by": request.user, "created_at": timezone.now()}
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def delete(self, request, pk):
+        district = recommendable_district(request, pk)
+        ZoneRecommendation.objects.filter(district=district, user=self.member(request)).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+RECOMMENDATION_DAYS = 1
+
+
+class MyRecommendationsView(CanvasserView):
+    """The zones recommended to me (home page): for a day (RECOMMENDATION_DAYS), those of my GA still having
+    addresses to visit. Preparing a tour there takes it off (see `TourListView`)."""
+
+    def get(self, request):
+        since = timezone.now() - timedelta(days=RECOMMENDATION_DAYS)
+        recommendations = list(
+            ZoneRecommendation.objects.filter(
+                user=request.user, district__organization_id=request.user.organization_id, created_at__gte=since
+            )
+            .select_related("district", "recommended_by")
+        )
+        if not recommendations:
+            return Response([])
+        progress = district_service.progress(request.user.organization, [r.district_id for r in recommendations])
+        return Response(
+            [
+                {
+                    "id": r.id,
+                    "zone": {"id": r.district_id, "name": r.district.name, "score": r.district.score},
+                    "to_visit": progress[r.district_id]["to_visit"],
+                    "recommended_by": r.recommended_by.display_name if r.recommended_by else None,
+                    "created_at": r.created_at,
+                }
+                for r in recommendations
+                if progress.get(r.district_id, {}).get("to_visit", 0) > 0
+            ]
+        )
+
+
+class MyRecommendationDetailView(CanvasserView):
+    def delete(self, request, pk):
+        """Dismiss a zone recommended to me."""
+        get_object_or_404(ZoneRecommendation, pk=pk, user=request.user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+STORY_POINTS_LIMIT = 2000
+
+
+class TourHistoryPointsView(CanvasserView):
+    """For the story of some of my tours (?ids=1,2,-345: a negative id is an outing of the old bot): the doors
+    knocked, in the order of time, as [lat, lon, result], and the election they were knocked for."""
+
+    def get(self, request):
+        try:
+            ids = [int(i) for i in (request.query_params.get("ids") or "").split(",") if i.strip()]
+        except ValueError:
+            raise ValidationError({"ids": "Identifiants invalides."})
+        mine = Visit.objects.filter(user=request.user)
+        visits = list(
+            # In the order they were knocked (the story links them with a line).
+            mine.filter(tour_id__in=[i for i in ids if i > 0])
+            .order_by("created_at", "id")
+            .values_list("address__location", "result", "created_at", "election__name")[:STORY_POINTS_LIMIT]
+        )
+        # An old bot outing: its first visit, and the next ones of the same person less than 2 hours apart.
+        for outing in [-i for i in ids if i < 0]:
+            first = mine.filter(pk=outing, tour__isnull=True).first()
+            if first is None:
+                continue
+            previous = first.created_at
+            for location, result, created_at, election in mine.filter(tour__isnull=True, created_at__gte=first.created_at).order_by(
+                "created_at", "id"
+            ).values_list("address__location", "result", "created_at", "election__name")[:STORY_POINTS_LIMIT]:
+                if created_at - previous > bot_history.OUTING_GAP:
+                    break
+                visits.append((location, result, created_at, election))
+                previous = created_at
+        visits.sort(key=lambda v: v[2])  # tours and old bot outings together, in the order of time
+        elections = Counter(v[3] for v in visits if v[3])
+        return Response(
+            {
+                "points": [[round(p.y, 5), round(p.x, 5), result] for p, result, _, _ in visits if p is not None],
+                "election": elections.most_common(1)[0][0] if elections else None,
+            }
+        )

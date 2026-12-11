@@ -5,11 +5,13 @@ import { errorMessage } from "../api/client";
 import { OrganizationSelect, useNearestOrganization, useOrganizations } from "../components/organization";
 import { Alert, Button, Field, inputClass, Loading } from "../components/ui";
 import { lastEmail, lastOrganization, useAuth } from "../context/AuthContext";
+import { CIRCONSCRIPTION, circonscriptionLabel } from "../lib/circonscription";
 import AuthShell from "./AuthShell";
 
 /** Passwordless login: organization + email, then the 6-digit code received by email (or its link). */
 export default function Login() {
   const { requestCode, verifyCode } = useAuth();
+  // The organizations of the constituency of the URL (/circo<number>/login): the server only lists those.
   const organizations = useOrganizations();
   const [organization, setOrganization] = useState(lastOrganization);
   const [email, setEmail] = useState(lastEmail);
@@ -135,6 +137,7 @@ export default function Login() {
           className="space-y-4"
         >
           {error && <Alert>{error}</Alert>}
+          <p className="truncate text-sm text-zinc-500">{circonscriptionLabel(CIRCONSCRIPTION)} des Français de l'étranger</p>
           {organizations.length > 0 ? (
             <OrganizationSelect organizations={organizations} value={current} onChange={chooseOrganization} />
           ) : (

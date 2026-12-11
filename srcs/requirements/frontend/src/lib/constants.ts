@@ -5,8 +5,9 @@ import type { AbsentDetail, NavigationApp, ResultValue, Role, RouteDisplay, Scor
 export const ROLES: { value: Role; label: string; description: string }[] = [
   { value: "militant", label: "Militant·e", description: "Fait du porte-à-porte dans son organisation" },
   { value: "experienced", label: "Militant·e aguerri·e", description: "Valide aussi les nouvelles inscriptions" },
-  { value: "manager", label: "Responsable d'organisation", description: "Gère les membres, le nom et le logo de l'organisation" },
-  { value: "admin", label: "Administrateur·rice du site", description: "Gère toutes les organisations" },
+  { value: "manager", label: "Responsable GA", description: "Gère les membres, le nom et le logo de l'organisation" },
+  { value: "circo_admin", label: "Admin de la circo", description: "Gère tout le panneau d'administration de sa circonscription" },
+  { value: "admin", label: "Admin du site", description: "Gère toutes les circonscriptions" },
 ];
 
 export const ROLE_LABEL = Object.fromEntries(ROLES.map((r) => [r.value, r.label])) as Record<Role, string>;

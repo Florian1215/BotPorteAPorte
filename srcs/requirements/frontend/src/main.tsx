@@ -10,11 +10,12 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { queryClient } from "./api/queryClient";
 import { AuthProvider } from "./context/AuthContext";
+import { ROUTER_BASENAME } from "./lib/circonscription";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter basename={ROUTER_BASENAME}>
         <AuthProvider>
           <App />
         </AuthProvider>

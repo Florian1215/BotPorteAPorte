@@ -1,4 +1,4 @@
-import { CalendarDays, Check, ChevronLeft, CircleAlert, CircleCheck, Info, LoaderCircle, LocateFixed, Minus, Plus, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, CircleAlert, CircleCheck, Info, LoaderCircle, LocateFixed, Minus, Plus, Search, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import type { AbsentDetail, LatLon, ResultValue } from "../api/types";
@@ -182,34 +182,66 @@ export function Segmented<T extends string>({
   );
 }
 
-/** Single-choice pills, horizontally scrollable on small screens. */
-export function Chips<T extends string | number>({
+/** Native range thumb is about this wide: its centre runs from half of it to the width minus half of it. */
+const THUMB_PX = 16;
+
+/**
+ * A slider over a few fixed steps (radii…), one notch per option, evenly spaced, each labelled under the track
+ * (the chosen one in bold, any label clickable). The end labels are aligned on the edges, never cut off.
+ */
+export function StepSlider<T extends string | number | null>({
   options,
   value,
   onChange,
   format = String,
+  label,
 }: {
   options: T[];
-  value: T | null;
+  value: T;
   onChange: (v: T) => void;
   format?: (v: T) => string;
+  label?: string;
 }) {
+  const last = Math.max(1, options.length - 1);
+  const index = Math.max(0, options.indexOf(value));
   return (
-    <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none]">
-      {options.map((option) => (
-        <button
-          key={String(option)}
-          type="button"
-          onClick={() => onChange(option)}
-          className={`min-h-10 shrink-0 rounded-full px-4 text-sm font-semibold tabular-nums transition ${
-            option === value
-              ? "bg-zinc-900 text-white shadow-sm"
-              : "bg-zinc-100 text-zinc-700 active:bg-zinc-200"
-          }`}
-        >
-          {format(option)}
-        </button>
-      ))}
+    <div className="pt-1">
+      <input
+        type="range"
+        min={0}
+        max={options.length - 1}
+        step={1}
+        value={index}
+        onChange={(e) => onChange(options[Number(e.target.value)])}
+        aria-label={label}
+        aria-valuetext={format(value)}
+        className="block h-6 w-full cursor-pointer accent-zinc-900"
+      />
+      <div className="relative h-4 text-[11px] text-zinc-500 tabular-nums">
+        {options.map((option, i) => {
+          const first = i === 0;
+          const end = i === options.length - 1 && options.length > 1;
+          return (
+            <button
+              key={String(option)}
+              type="button"
+              onClick={() => onChange(option)}
+              style={
+                first
+                  ? { left: 0 }
+                  : end
+                    ? { right: 0 }
+                    : { left: `calc(${THUMB_PX / 2}px + ${i / last} * (100% - ${THUMB_PX}px))` }
+              }
+              className={`absolute top-0 whitespace-nowrap ${first || end ? "" : "-translate-x-1/2"} ${
+                option === value ? "font-semibold text-zinc-900" : "hover:text-zinc-800"
+              }`}
+            >
+              {format(option)}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -253,6 +285,7 @@ export function DateInput({
   min,
   max,
   required,
+  small = false,
   "aria-label": ariaLabel,
 }: {
   value: string;
@@ -260,18 +293,22 @@ export function DateInput({
   min?: string;
   max?: string;
   required?: boolean;
+  /** Smaller field (e.g. in a pop-up). */
+  small?: boolean;
   "aria-label"?: string;
 }) {
   const [y, m, d] = value ? value.split("-") : [];
   return (
     <div className="relative">
-      <div className={`${inputClass} flex items-center justify-between tabular-nums`} aria-hidden>
+      <div className={`${inputClass} flex items-center justify-between tabular-nums ${small ? "h-10! px-3! text-sm!" : ""}`} aria-hidden>
         <span className={value ? "" : "text-zinc-400"}>{value ? `${d}/${m}/${y}` : "jj/mm/aaaa"}</span>
-        <CalendarDays className="size-[18px] text-zinc-400" />
+        <CalendarDays className={`${small ? "size-4" : "size-[18px]"} text-zinc-400`} />
       </div>
       <input
         type="date"
-        className="absolute inset-0 size-full cursor-pointer opacity-0"
+        // The browser's own calendar button (right side, under our icon) swallowed clicks without opening the
+        // picker: hidden, so a click anywhere, the icon included, goes to showPicker below.
+        className="absolute inset-0 size-full cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:hidden"
         value={value}
         min={min}
         max={max}
@@ -344,6 +381,7 @@ export function Sheet({
   action,
   children,
   footer,
+  footerDivider = true,
   locate = true,
   onLocate,
   back = true,
@@ -355,6 +393,8 @@ export function Sheet({
   action?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
+  /** The line between the content and the footer. */
+  footerDivider?: boolean;
   locate?: boolean;
   /** Called with the device position when the locate button is tapped. */
   onLocate?: (here: LatLon) => void;
@@ -522,7 +562,7 @@ export function Sheet({
                 <div className={`space-y-3 px-6 pb-5 ${title || action ? "pt-0.5" : "pt-5"}`}>{children}</div>
               </div>
             )}
-            {footer && <div className="shrink-0 border-t border-zinc-950/5 px-6 py-4">{footer}</div>}
+            {footer && <div className={`shrink-0 px-6 py-4 ${footerDivider ? "border-t border-zinc-950/5" : "pt-1"}`}>{footer}</div>}
           </div>
         </div>
         <div className="pointer-events-none absolute right-4 bottom-6 z-[1000] flex flex-col items-end gap-3">
@@ -688,6 +728,22 @@ export function OverlaySpinner() {
   return (
     <div className="absolute inset-0 z-[1000] flex items-center justify-center bg-white/40 text-brand-600 backdrop-blur-[2px]">
       <Spinner className="size-8" />
+    </div>
+  );
+}
+
+/** Full width, low and light: a discreet filter above a table (users, organizations…). */
+export function SearchBar({ value, onChange, placeholder = "Rechercher…" }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
+      <input
+        type="search"
+        className="block h-9 w-full rounded-lg border-0 bg-zinc-100/70 pr-3 pl-9 text-sm text-zinc-900 transition placeholder:text-zinc-400 focus:bg-white focus:ring-2 focus:ring-brand-600 focus:outline-none"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </div>
   );
 }

@@ -1,18 +1,29 @@
 import { LoaderCircle, MapPin, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 
 import { api, errorMessage } from "../api/client";
 import type { City, CityFields } from "../api/types";
 import { Field, inputClass } from "./ui";
 
 /** Search-as-you-type city field: picking a result gives the city, its position and its country at once. */
-export default function CityPicker({ value, onChange }: { value: CityFields; onChange: (city: CityFields) => void }) {
+export default function CityPicker({
+  value,
+  onChange,
+  hideChange = false,
+}: {
+  value: CityFields;
+  onChange: (city: CityFields) => void;
+  /** No "Changer" label on the chosen city (a click on it still changes it). */
+  hideChange?: boolean;
+}) {
   const [editing, setEditing] = useState(!value.city);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<City[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const q = query.trim();
@@ -58,14 +69,14 @@ export default function CityPicker({ value, onChange }: { value: CityFields; onC
           <span className="shrink-0 rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold text-zinc-500 ring-1 ring-zinc-950/10">
             {value.country_code}
           </span>
-          <span className="shrink-0 text-sm font-semibold text-brand-600">Changer</span>
+          {!hideChange && <span className="shrink-0 text-sm font-semibold text-brand-600">Changer</span>}
         </button>
       </Field>
     );
 
   return (
     <Field label="Ville">
-      <div className="relative">
+      <div ref={box} className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />
         <input
           ref={input}
@@ -93,7 +104,7 @@ export default function CityPicker({ value, onChange }: { value: CityFields; onC
       </div>
       {error && <span className="mt-1.5 block text-xs text-red-600">{error}</span>}
       {results && (
-        <div className="mt-1.5 overflow-hidden rounded-xl bg-white ring-1 ring-zinc-950/10">
+        <Floating anchor={box} onClose={() => setResults(null)}>
           {results.length === 0 ? (
             <p className="px-4 py-3 text-sm text-zinc-500">Aucune ville trouvée.</p>
           ) : (
@@ -102,7 +113,7 @@ export default function CityPicker({ value, onChange }: { value: CityFields; onC
                 key={`${city.name}-${city.lat}-${city.lon}`}
                 type="button"
                 onClick={() => pick(city)}
-                className="flex w-full items-center gap-3 border-b border-zinc-950/5 px-3.5 py-2.5 text-left last:border-b-0 active:bg-zinc-50"
+                className="flex w-full items-center gap-3 border-b border-zinc-950/5 px-3.5 py-2.5 text-left last:border-b-0 hover:bg-zinc-50 active:bg-zinc-100"
               >
                 <MapPin className="size-4 shrink-0 text-zinc-400" />
                 <span className="min-w-0 flex-1">
@@ -113,8 +124,64 @@ export default function CityPicker({ value, onChange }: { value: CityFields; onC
               </button>
             ))
           )}
-        </div>
+        </Floating>
       )}
     </Field>
+  );
+}
+
+/**
+ * The results, floating over everything just under the field (rendered in <body>, fixed): they push nothing aside
+ * and can go past the bottom of a pop-up or a sheet. They follow the field while the page scrolls; a click
+ * elsewhere or Escape closes them.
+ */
+function Floating({ anchor, onClose, children }: { anchor: RefObject<HTMLDivElement | null>; onClose: () => void; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [rect, setRect] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+
+  useLayoutEffect(() => {
+    let frame = 0;
+    const place = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const r = anchor.current?.getBoundingClientRect();
+        if (!r) return;
+        setRect({ top: r.bottom + 6, left: r.left, width: r.width, maxHeight: Math.max(160, window.innerHeight - r.bottom - 16) });
+      });
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [anchor]);
+
+  useEffect(() => {
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent) return e.key === "Escape" && onClose();
+      const target = e.target as Node;
+      if (!list.current?.contains(target) && !anchor.current?.contains(target)) onClose();
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [anchor, onClose]);
+
+  if (!rect) return null;
+  return createPortal(
+    <div
+      ref={list}
+      style={{ top: rect.top, left: rect.left, width: rect.width, maxHeight: rect.maxHeight }}
+      className="fixed z-[1400] overflow-y-auto overscroll-contain rounded-xl bg-white shadow-lg ring-1 ring-zinc-950/10"
+    >
+      {children}
+    </div>,
+    document.body,
   );
 }

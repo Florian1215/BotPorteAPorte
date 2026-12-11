@@ -1,14 +1,18 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 
 import Layout from "./components/Layout";
 import { MapShell } from "./components/map";
 import { OverlaySpinner } from "./components/ui";
 import type { User } from "./api/types";
 import { useAuth } from "./context/AuthContext";
+import { CIRCONSCRIPTION, switchCirconscription } from "./lib/circonscription";
 import AccessShare from "./pages/AccessShare";
+import AdminLayout from "./pages/Admin";
 import Account from "./pages/Account";
 import Districts from "./pages/Districts";
 import FreeTour from "./pages/FreeTour";
+import General from "./pages/General";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Members from "./pages/Members";
@@ -31,7 +35,7 @@ function RequireCanvasser({ children }: { children: React.ReactNode }) {
   if (!user) return <Navigate to="/login" replace />;
   if (!user.first_name || !user.confidentiality_accepted_at) return <AskName />;
   // Site admins get in even without a current organization (to create / pick one).
-  if (!user.can_canvass && !user.is_site_admin) return <Pending />;
+  if (!user.can_canvass && !user.is_administrator) return <Pending />;
   return <>{children}</>;
 }
 
@@ -42,16 +46,40 @@ function RequireRight({ allowed, children }: { allowed: (user: User) => boolean;
 
 /** Responsables (and site admins inside an organization): zones. */
 function RequireManager({ children }: { children: React.ReactNode }) {
-  return <RequireRight allowed={(u) => Boolean(u.organization && (u.can_manage_organization || u.is_site_admin))}>{children}</RequireRight>;
+  return <RequireRight allowed={(u) => Boolean(u.organization && (u.can_manage_organization || u.is_administrator))}>{children}</RequireRight>;
+}
+
+/**
+ * The zones map (responsables). A shared link to one zone (/areas?zone=…) opened by a militant leads to the
+ * preparation of a tour in that zone instead.
+ */
+function AreasRoute() {
+  const { user } = useAuth();
+  const [params] = useSearchParams();
+  const zone = params.get("zone");
+  const manager = Boolean(user?.organization && (user.can_manage_organization || user.is_administrator));
+  if (!manager && zone) return <Navigate to={`/tours/new/predefined?zone=${encodeURIComponent(zone)}`} replace />;
+  return (
+    <RequireManager>
+      <Districts />
+    </RequireManager>
+  );
 }
 
 /** The map is always on screen; every route is an overlay on top of it. */
 export default function App() {
   const { user, loading } = useAuth();
+  // A member works in the constituency of their organization: in another one's URL, they are sent to theirs.
+  // Site admins go anywhere (the URL is the constituency they work on).
+  const own = user && !user.is_site_admin ? user.organization?.circonscription_number : null;
+  const elsewhere = Boolean(own && own !== CIRCONSCRIPTION);
+  useEffect(() => {
+    if (elsewhere && own) switchCirconscription(own);
+  }, [elsewhere, own]);
 
   return (
     <MapShell>
-      {loading ? (
+      {loading || elsewhere ? (
         <OverlaySpinner />
       ) : (
         <Routes>
@@ -77,11 +105,11 @@ export default function App() {
             <Route path="history" element={<TourHistory key="mine" scope="mine" />} />
             <Route path="account" element={<Account />} />
             <Route path="accesses/:id" element={<AccessShare />} />
-            <Route path="areas" element={<RequireManager><Districts /></RequireManager>} />
+            <Route path="areas" element={<AreasRoute />} />
             <Route
               path="members"
               element={
-                <RequireRight allowed={(u) => u.can_validate || u.is_site_admin}>
+                <RequireRight allowed={(u) => u.can_validate || u.is_administrator}>
                   <Members />
                 </RequireRight>
               }
@@ -89,71 +117,59 @@ export default function App() {
             <Route
               path="organization"
               element={
-                <RequireRight allowed={(u) => u.can_manage_organization || u.is_site_admin}>
+                <RequireRight allowed={(u) => u.can_manage_organization || u.is_administrator}>
                   <OrganizationSettings />
                 </RequireRight>
               }
             />
             <Route
-              path="organizations"
+              path="administration"
               element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
-                  <Organizations />
+                <RequireRight allowed={(u) => u.is_administrator}>
+                  <AdminLayout />
                 </RequireRight>
               }
-            />
+            >
+              <Route index element={<Navigate to="general" replace />} />
+              <Route path="users" element={<SiteUsers />} />
+              <Route path="tours" element={<TourHistory key="all" scope="all" />} />
+              <Route path="lec" element={<VoterLists />} />
+              <Route path="organizations" element={<Organizations />} />
+              <Route path="general" element={<General />} />
+            </Route>
+            {/* Former addresses of the admin lists. */}
+            <Route path="organizations" element={<Navigate to="/administration/organizations" replace />} />
+            <Route path="lec" element={<Navigate to="/administration/lec" replace />} />
+            <Route path="users" element={<Navigate to="/administration/users" replace />} />
+            <Route path="tours" element={<Navigate to="/administration/tours" replace />} />
             <Route
               path="organizations/:code"
               element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
+                <RequireRight allowed={(u) => u.is_administrator}>
                   <OrganizationSettings />
-                </RequireRight>
-              }
-            />
-            <Route
-              path="lec"
-              element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
-                  <VoterLists />
                 </RequireRight>
               }
             />
             <Route
               path="lec/:id"
               element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
+                <RequireRight allowed={(u) => u.is_administrator}>
                   <VoterListDetail />
-                </RequireRight>
-              }
-            />
-            <Route
-              path="users"
-              element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
-                  <SiteUsers />
                 </RequireRight>
               }
             />
             <Route
               path="users/:id"
               element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
+                <RequireRight allowed={(u) => u.is_administrator}>
                   <SiteUserDetail />
-                </RequireRight>
-              }
-            />
-            <Route
-              path="tours"
-              element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
-                  <TourHistory key="all" scope="all" />
                 </RequireRight>
               }
             />
             <Route
               path="organizations/:code/members"
               element={
-                <RequireRight allowed={(u) => u.is_site_admin}>
+                <RequireRight allowed={(u) => u.is_administrator}>
                   <Members />
                 </RequireRight>
               }

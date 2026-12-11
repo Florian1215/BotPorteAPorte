@@ -22,6 +22,17 @@ class CanValidate(BasePermission):
         return bool(user and user.is_authenticated and (user.can_validate or user.is_site_admin))
 
 
+class IsAdministrator(BasePermission):
+    """The administration panel: site admins, and circo admins (on their constituency only: each view checks
+    the objects; the lists come from `Circonscription.from_request`)."""
+
+    message = "Réservé aux administrateur·rices."
+
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        return bool(user and user.is_authenticated and user.is_administrator)
+
+
 class IsSiteAdmin(BasePermission):
     message = "Réservé aux administrateur·rices du site."
 

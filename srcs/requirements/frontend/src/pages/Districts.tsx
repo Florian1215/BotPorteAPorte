@@ -1,9 +1,9 @@
 import type { FeatureCollection } from "geojson";
 import L from "leaflet";
-import { ChevronRight, HandCoins, LandPlot, SlidersHorizontal, Sparkles, Upload } from "lucide-react";
+import { Check, ChevronRight, Link2, HandCoins, LandPlot, Share2, SlidersHorizontal, Sparkles, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Marker, useMap, useMapEvents } from "react-leaflet";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import type {
@@ -17,7 +17,9 @@ import type {
 } from "../api/types";
 import { FitBounds, FlyTo, MapLayers } from "../components/map";
 import { BackContext } from "../context/BackContext";
-import { Alert, Button, Card, EmptyState, Loading, SectionTitle, Segmented, Sheet, Spinner } from "../components/ui";
+import { Modal } from "../components/Modal";
+import { Alert, Button, Card, EmptyState, Loading, SearchBar, SectionTitle, Segmented, Sheet, Spinner } from "../components/ui";
+import { matchesQuery } from "../lib/format";
 import { CRITERION_FORMAT, CRITERION_HELP, DONE_STOPS, SCORE_CLASSES, doneColor, scoreColor } from "../lib/constants";
 
 type MapDistrict = DistrictMap["districts"][number];
@@ -41,7 +43,22 @@ const MAX_LABELS = 300;
 export default function Districts() {
   const [data, setData] = useState<DistrictMap | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // The open district is in the URL (?zone=): the link can be shared, and opens the same zone.
+  const [params, setParams] = useSearchParams();
+  const selectedId = Number(params.get("zone")) || null;
+  const setSelectedId = useCallback(
+    (id: number | null) =>
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (id === null) next.delete("zone");
+          else next.set("zone", String(id));
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
   const [panel, setPanel] = useState<"overview" | "weights" | "import">("overview");
   // Bumped when leaving a district: the map zooms back out on all the zones.
   const [overviewCount, setOverviewCount] = useState(0);
@@ -148,10 +165,7 @@ export default function Districts() {
       <MapLayers>
         {districts.length > 0 && (
           <>
-            <FitBounds
-              points={labelPoints}
-              fitKey={`districts-${districts.length}-${data?.import?.id}-${overviewCount}-${topOnly}`}
-            />
+            <FitBounds points={labelPoints} fitKey={`districts-${districts.length}-${data?.import?.id}-${overviewCount}-${topOnly}`} />
             <DistrictLayer districts={districts} selectedId={selectedId} onSelect={setSelectedId} colorBy={colorBy} />
             <DistrictLabels districts={districts} colorBy={colorBy} onSelect={setSelectedId} />
             <FlyTo point={selectedLabel ? [selectedLabel.lat, selectedLabel.lon] : null} zoom={15} />
@@ -253,15 +267,7 @@ function labelIcon(d: MapDistrict, colorBy: ColorBy): L.DivIcon {
 }
 
 /** Label on each district in view, once zoomed in (see `labelIcon`). */
-function DistrictLabels({
-  districts,
-  colorBy,
-  onSelect,
-}: {
-  districts: MapDistrict[];
-  colorBy: ColorBy;
-  onSelect: (id: number) => void;
-}) {
+function DistrictLabels({ districts, colorBy, onSelect }: { districts: MapDistrict[]; colorBy: ColorBy; onSelect: (id: number) => void }) {
   const map = useMap();
   const [view, setView] = useState(() => ({ zoom: map.getZoom(), bounds: map.getBounds() }));
   useMapEvents({ moveend: () => setView({ zoom: map.getZoom(), bounds: map.getBounds() }) });
@@ -416,6 +422,7 @@ function OverviewSheet({
 
 function DistrictSheet({ id }: { id: number }) {
   const navigate = useNavigate();
+  const [sharing, setSharing] = useState(false);
   const [detail, setDetail] = useState<DistrictDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -442,16 +449,28 @@ function DistrictSheet({ id }: { id: number }) {
       title={d.name}
       locate={false}
       footer={
-        <Button
-          className="w-full"
-          icon={Sparkles}
-          disabled={p.to_visit === 0}
-          onClick={() => navigate(`/tours/new/predefined?zone=${d.id}`)}
-        >
-          {p.to_visit > 0 ? `Préparer une tournée ici (${p.to_visit} à visiter)` : "Aucune adresse à visiter ici"}
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            className="min-w-0 flex-1"
+            icon={Sparkles}
+            disabled={p.to_visit === 0}
+            onClick={() => navigate(`/tours/new/predefined?zone=${d.id}`)}
+          >
+            {p.to_visit > 0 ? `Préparer une tournée ici (${p.to_visit} à visiter)` : "Aucune adresse à visiter ici"}
+          </Button>
+          {/* Recommend the zone to a militant of the GA (on their home page), or copy its link. */}
+          <Button
+            variant="secondary"
+            icon={Share2}
+            aria-label="Partager la zone"
+            title="Partager la zone"
+            className="shrink-0 px-3.5"
+            onClick={() => setSharing(true)}
+          />
+        </div>
       }
     >
+      {sharing && <ShareZone zone={d} onClose={() => setSharing(false)} />}
       <div className="flex items-center gap-3">
         <ScoreBadge score={d.score} large />
         <div className="min-w-0 flex-1">
@@ -474,9 +493,7 @@ function DistrictSheet({ id }: { id: number }) {
             <div key={part.key} className={`py-2.5 ${counts ? "" : "opacity-60"}`} title={CRITERION_HELP[part.key]}>
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-sm font-semibold">{part.label}</p>
-                <p className="text-sm tabular-nums text-zinc-700">
-                  {part.value != null ? CRITERION_FORMAT[part.key](part.value) : "—"}
-                </p>
+                <p className="text-sm tabular-nums text-zinc-700">{part.value != null ? CRITERION_FORMAT[part.key](part.value) : "—"}</p>
               </div>
               <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-100">
                 {part.rank != null && (
@@ -488,7 +505,6 @@ function DistrictSheet({ id }: { id: number }) {
           );
         })}
       </div>
-
     </Sheet>
   );
 }
@@ -674,7 +690,13 @@ function ImportSheet({ data, onStarted }: { data: DistrictMap; onStarted: () => 
       onClick={() => run(pack.key, { pack: pack.key })}
       disabled={busy !== null}
       highlighted={pack.recommended}
-      icon={busy === pack.key ? <Spinner className="size-5 text-brand-700" /> : FLAGS[pack.country] ?? <LandPlot className="size-5 text-brand-700" />}
+      icon={
+        busy === pack.key ? (
+          <Spinner className="size-5 text-brand-700" />
+        ) : (
+          (FLAGS[pack.country] ?? <LandPlot className="size-5 text-brand-700" />)
+        )
+      }
       title={pack.city}
       meta={pack.election}
       description={pack.description}
@@ -740,8 +762,8 @@ function ImportSheet({ data, onStarted }: { data: DistrictMap; onStarted: () => 
       {others.map(packButton)}
       {hasZones && (
         <p className="text-xs text-zinc-500">
-          Un pack remplace les {data.districts.length.toLocaleString("fr")} zones actuelles. Les tournées passées gardent leurs
-          résultats, et l'indicateur social importé est conservé.
+          Un pack remplace les {data.districts.length.toLocaleString("fr")} zones actuelles. Les tournées passées gardent leurs résultats,
+          et l'indicateur social importé est conservé.
         </p>
       )}
     </Sheet>
@@ -783,5 +805,99 @@ function ImportRow({
       </span>
       <ChevronRight className="size-5 shrink-0 text-zinc-300" />
     </button>
+  );
+}
+
+// --------------------------------------------------------------------------- sharing a zone
+
+type Teammate = { id: number; name: string; role: string; recommended: boolean };
+
+/**
+ * Share a zone: recommend it to militants of the GA (it shows on their home page, above the tours, until they
+ * prepare a tour there). Its link is also the page's URL (/areas?zone=…).
+ */
+function ShareZone({ zone, onClose }: { zone: DistrictDetail; onClose: () => void }) {
+  const url = `/manage/districts/${zone.id}/recommend/`;
+  const [members, setMembers] = useState<Teammate[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    api<Teammate[]>(url)
+      .then(setMembers)
+      .catch((e) => setError(errorMessage(e)));
+  }, [url]);
+
+  const toggle = async (member: Teammate) => {
+    setBusy(member.id);
+    setError(null);
+    try {
+      if (member.recommended) await api(`${url}?user_id=${member.id}`, { method: "DELETE" });
+      else await api(url, { method: "POST", body: { user_id: member.id } });
+      setMembers((list) => list?.map((m) => (m.id === member.id ? { ...m, recommended: !m.recommended } : m)) ?? null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Impossible de copier le lien : copie l'adresse de la page.");
+    }
+  };
+
+  const shown = members?.filter((m) => matchesQuery(m.name, query));
+
+  return (
+    <Modal title="Partager la zone" subtitle={zone.name} onClose={onClose}>
+      <div className="space-y-3">
+        {error && <Alert>{error}</Alert>}
+        {members && members.length > 0 && <SearchBar value={query} onChange={setQuery} placeholder="Rechercher un·e militant·e…" />}
+        {!members && !error && <Loading />}
+        {members?.length === 0 && <p className="text-sm text-zinc-500">Personne d'autre dans le groupe d'action.</p>}
+        {/* Rows across the whole pop-up (out of its padding): straight dividers, the hover from edge to edge. */}
+        <div className="-mx-5 max-h-80 divide-y divide-zinc-950/[0.07] overflow-y-auto">
+          {shown?.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => toggle(m)}
+              disabled={busy !== null}
+              className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-zinc-100"
+            >
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{m.name}</span>
+              {busy === m.id ? (
+                <Spinner className="size-4" />
+              ) : m.recommended ? (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                  <Check className="size-3.5" strokeWidth={3} /> Recommandée
+                </span>
+              ) : (
+                <span className="text-xs font-semibold text-brand-700">Recommander</span>
+              )}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={copy}
+          // Copied: green for a moment.
+          className={`flex h-9 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors ${
+            copied ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200/70"
+          }`}
+        >
+          {copied ? <Check className="size-4" strokeWidth={3} /> : <Link2 className="size-4" />}
+          {copied ? "Lien copié" : "Copier le lien de la zone"}
+        </button>
+      </div>
+    </Modal>
   );
 }

@@ -21,7 +21,17 @@ function duration(addresses: number): string {
  * The file is first read as a dry run to show what will change; once confirmed, the import runs in the
  * background (new addresses are geocoded) and its progress is shown here.
  */
-export default function AddressImport({ voterList }: { voterList: number }) {
+export default function AddressImport({
+  voterList,
+  plain = false,
+  initialFile,
+}: {
+  voterList: number;
+  /** No box around it. */
+  plain?: boolean;
+  /** A file already picked (« Importer » of the LECs' table): its dry run starts right away. */
+  initialFile?: File | null;
+}) {
   const [counts, setCounts] = useState<AddressCounts | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportReport | null>(null);
@@ -95,6 +105,14 @@ export default function AddressImport({ voterList }: { voterList: number }) {
     }
   };
 
+  const started = useRef<File | null>(null);
+  useEffect(() => {
+    if (!initialFile || started.current === initialFile) return;
+    started.current = initialFile;
+    void choose(initialFile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFile]);
+
   const cancel = () => {
     setFile(null);
     setPreview(null);
@@ -104,7 +122,7 @@ export default function AddressImport({ voterList }: { voterList: number }) {
   const done = job?.status === "done" ? job.report : null;
 
   return (
-    <Card className="space-y-3 p-3.5">
+    <Card className={`space-y-3 ${plain ? "rounded-none! bg-transparent! px-1 ring-0!" : "p-3.5"}`}>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-2xl font-semibold tracking-tight tabular-nums">{counts ? fr(counts.active) : <Spinner className="size-5 text-zinc-300" />}</p>

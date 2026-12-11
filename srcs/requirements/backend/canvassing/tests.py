@@ -384,6 +384,65 @@ class DistrictInfoTests(TestCase):
         self.district.refresh_from_db()
         self.assertAlmostEqual(self.district.social_value, 0.9, places=3)
 
+    def test_story_points_are_the_doors_of_my_tours(self):
+        from django.contrib.gis.geos import Point
+        from django.test import Client
+
+        from accounts.models import User
+        from canvassing.models import Tour, Visit
+
+        militant = User.objects.get(email="v@demo.test")
+        tour = Tour.objects.create(user=militant, organization=self.organization, kind="free", start_point=Point(0, 0, srid=4326))
+        visit = Visit.objects.filter(user=militant).order_by("id").first()
+        Visit.objects.filter(pk=visit.pk).update(tour=tour)
+        client = Client()
+        client.force_login(militant)
+        data = client.get("/api/tours/history/points/", {"ids": str(tour.id)}).json()
+        self.assertEqual((data["points"], data["election"]), ([[0.005, 0.005, visit.result]], visit.election.name))
+        # Someone else's tour: nothing.
+        other = User.objects.create_user(email="o@demo.test", organization=self.organization, is_approved=True)
+        client.force_login(other)
+        self.assertEqual(client.get("/api/tours/history/points/", {"ids": str(tour.id)}).json()["points"], [])
+
+    # A responsable recommends one of their GA's zones to a militant: it shows on the militant's home page.
+    def test_recommend_a_zone_to_a_militant(self):
+        from datetime import timedelta
+
+        from django.test import Client
+        from django.utils import timezone
+
+        from accounts.models import Role, User
+        from canvassing.models import ZoneRecommendation
+
+        manager = User.objects.create_user(email="resp@demo.test", organization=self.organization, is_approved=True, role=Role.MANAGER)
+        militant = User.objects.get(email="v@demo.test")
+        outsider_org = Organization.objects.create(code="autre", name="Autre")
+        outsider = User.objects.create_user(email="x@demo.test", organization=outsider_org, is_approved=True)
+        url = f"/api/manage/districts/{self.district.id}/recommend/"
+
+        client = Client()
+        client.force_login(manager)
+        members = client.get(url).json()
+        self.assertEqual([(m["name"], m["recommended"]) for m in members], [("v@demo.test", False)])
+        self.assertEqual(client.post(url, {"user_id": outsider.id}, content_type="application/json").status_code, 404)
+        self.assertEqual(client.post(url, {"user_id": militant.id}, content_type="application/json").status_code, 204)
+        self.assertTrue(client.get(url).json()[0]["recommended"])
+
+        # A militant can't recommend; they see it on their home page, and can dismiss it.
+        client.force_login(militant)
+        self.assertEqual(client.post(url, {"user_id": militant.id}, content_type="application/json").status_code, 403)
+        mine = client.get("/api/areas/recommended/").json()
+        self.assertEqual((mine[0]["zone"]["id"], mine[0]["recommended_by"]), (self.district.id, "resp@demo.test"))
+        # Shown for a day only.
+        ZoneRecommendation.objects.update(created_at=timezone.now() - timedelta(days=1, minutes=1))
+        self.assertEqual(client.get("/api/areas/recommended/").json(), [])
+        client.force_login(manager)
+        self.assertFalse(client.get(url).json()[0]["recommended"])  # the badge follows the day too
+        client.force_login(militant)
+        ZoneRecommendation.objects.update(created_at=timezone.now())
+        self.assertEqual(client.delete(f"/api/areas/recommended/{mine[0]['id']}/").status_code, 204)
+        self.assertEqual(client.get("/api/areas/recommended/").json(), [])
+
 
 class ActiveTourTests(TestCase):
     def test_preparing_a_tour_while_one_is_active_returns_its_id(self):
@@ -428,6 +487,37 @@ class ElectionTelegramTests(TestCase):
         self.leroy = Address.objects.create(name="LEROY", first_names="Alex", address="Praterstraße 1", status=Status.DO_NOT_CONTACT, **common)
         # A visit made with the old Telegram bot: only the Telegram id of who made it is known.
         Visit.objects.create(address=self.martin, result="commitment_to_vote", election=self.election, telegram_user_id=123)
+
+    def test_bot_visits_are_outings_in_the_history(self):
+        from datetime import datetime, timedelta
+
+        from django.utils import timezone
+        from rest_framework.test import APIClient
+
+        from accounts.models import User
+        from canvassing.services import bot_history
+
+        start = timezone.make_aware(datetime(2025, 5, 3, 14, 0))
+        # Telegram user 123: three visits 1 h apart (one outing), then one the next day (another outing).
+        Visit.objects.all().delete()
+        for minutes, address, result in [(0, self.martin, "commitment_to_vote"), (60, self.leroy, "do_not_contact"),
+                                         (120, self.martin, "good_conversation"), (24 * 60, self.leroy, "address_to_retry")]:
+            visit = Visit.objects.create(address=address, result=result, election=self.election, telegram_user_id=123)
+            Visit.objects.filter(pk=visit.pk).update(created_at=start + timedelta(minutes=minutes))
+        # A web visit without tour (not from the bot) is not an outing.
+        Visit.objects.create(address=self.martin, result="good_conversation", election=self.election)
+
+        outings = bot_history.outings(bot_history.bot_visits())
+        self.assertEqual([o["doors"] for o in outings], [1, 3])  # newest first
+        self.assertEqual(outings[1]["results"]["commitment_to_vote"], 1)
+        self.assertEqual((outings[1]["kind"], outings[1]["user"]["name"]), ("bot", "Telegram 123"))
+
+        admin = User.objects.create_user(email="admin@demo.test", is_superuser=True, organization=self.berlin, is_approved=True)
+        client = APIClient()
+        client.force_authenticate(admin)
+        page = client.get("/api/tours/history/", {"scope": "all"}).json()
+        self.assertEqual([t["kind"] for t in page["tours"]], ["bot", "bot"])
+        self.assertIsNone(page["next_offset"])
 
     def test_telegram_id_set_in_admin_gives_the_visits(self):
         from django.test import Client
@@ -505,6 +595,10 @@ class SiteAdminTests(TestCase):
         self.assertTrue(response.json()["is_current"])
         names = [e["name"] for e in client.get("/api/site/elections/").json()["elections"] if e["is_current"]]
         self.assertEqual(names, ["Élection présidentielle 2027"])
+        # One current election for the whole site: the same from every constituency's URL (/circo<number>/).
+        for number in ("1", "4", "11"):
+            elections = client.get("/api/site/elections/", HTTP_X_CIRCONSCRIPTION=number).json()["elections"]
+            self.assertEqual([e["name"] for e in elections if e["is_current"]], ["Élection présidentielle 2027"])
 
 
 from canvassing.addressutils import AddressNotGeolocated  # noqa: E402
@@ -904,9 +998,10 @@ class SharedVoterListTests(TestCase):
         lists = client.get("/api/manage/voter-lists/").json()
         berlin = next(v for v in lists if v["name"] == "LEC Berlin")
         self.assertEqual((berlin["n_active"], {o["code"] for o in berlin["organizations"]}), (2, {"berlin", "leipzig"}))
-        # Name, city and LEC are fixed at creation: nobody can change them afterwards.
+        # Name, city, LEC and constituency are fixed at creation: no PATCH.
         response = client.patch("/api/manage/organizations/leipzig/", {"voter_list": other.id}, format="json")
         self.assertEqual(response.status_code, 405)
+        self.assertNotEqual(Organization.objects.get(code="leipzig").voter_list_id, other.id)
         # A list with addresses cannot be deleted (their visits would go with them).
         self.assertEqual(client.delete(f"/api/manage/voter-lists/{self.voter_list.id}/").status_code, 400)
         self.assertEqual(client.delete(f"/api/manage/voter-lists/{other.id}/").status_code, 400 if other.addresses.exists() else 204)
@@ -1172,6 +1267,9 @@ class TemporaryAccessTests(TestCase):
         # Zone preview: the Hamburg LEC holds the addresses there, and is picked when none is given.
         zone = client.get("/api/manage/temporary-accesses/zone/", {"lat": 53.55, "lon": 9.99, "radius_km": 10}).json()
         self.assertEqual([(z["name"], z["n_addresses"]) for z in zone], [("LEC Hambourg", 1)])
+        dots = client.get("/api/manage/temporary-accesses/zone/addresses/", {"lat": 53.55, "lon": 9.99, "radius_km": 10}).json()
+        self.assertEqual((dots["total"], len(dots["addresses"])), (1, 1))
+        self.assertEqual(client.get("/api/manage/temporary-accesses/zone/addresses/", {"lat": 0, "lon": 0}).json()["addresses"], [])
         response = self.grant(client)
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual((response.json()["voter_list_name"], response.json()["status"]), ("LEC Hambourg", "active"))
@@ -1304,6 +1402,14 @@ class TemporaryAccessTests(TestCase):
         zone = District.objects.get(zone_city=city)
         listed = client.get(f"/api/site/voter-lists/{self.hamburg_list.id}/zones/").json()["cities"]
         self.assertEqual([(c["city"], c["n_districts"]) for c in listed], [("Hambourg", 1)])
+        # The picker offers only the cities without a GA.
+        from accounts.models import Organization
+
+        offered = lambda: {p["key"] for p in client.get(f"/api/site/voter-lists/{self.hamburg_list.id}/zones/").json()["packs"]}
+        Organization.objects.update(city_lat=None, city_lon=None)
+        self.assertIn("hamburg_btw25", offered())
+        Organization.objects.filter(pk=Organization.objects.first().pk).update(city_lat=53.55, city_lon=10.0)
+        self.assertNotIn("hamburg_btw25", offered())
 
         client.force_login(self.member)
         self.assertEqual(client.get("/api/areas/").json(), [])  # no access yet
@@ -1315,3 +1421,53 @@ class TemporaryAccessTests(TestCase):
         client.force_login(self.admin)
         self.assertEqual(client.delete(f"/api/site/zone-cities/{city.id}/").status_code, 204)
         self.assertFalse(District.objects.exists())
+
+
+class CirconscriptionOverviewTests(TestCase):
+    """Administration → Général: the canvassing of the constituency of the URL, for the current election."""
+
+    def test_overview_counts_the_constituency_of_the_url(self):
+        from django.contrib.gis.geos import Point
+
+        from django.test import Client
+
+        from accounts.models import User, VoterList
+        from canvassing.models import Address, Election, Status, Visit, VisitResult
+
+        election, _ = Election.objects.get_or_create(name="Présidentielle test")
+        Election.objects.update(is_current=False)
+        Election.objects.filter(pk=election.pk).update(is_current=True)
+        lec = VoterList.objects.create(name="LEC Berlin")
+        berlin = Organization.objects.create(code="berlin", name="GA Berlin", city="Berlin", country_code="DE", voter_list=lec)
+        common = {"voter_list": lec, "zip_code": "10115", "city": "Berlin", "location": Point(13.4, 52.5)}
+        knocked = Address.objects.create(name="A", address="1", status=Status.GOOD_CONVERSATION, **common)
+        Address.objects.create(name="B", address="2", **common)
+        militant = User.objects.create_user(email="m@berlin.test", organization=berlin, is_approved=True)
+        Visit.objects.create(address=knocked, user=militant, result=VisitResult.GOOD_CONVERSATION, election=election)
+        admin = User.objects.create_user(email="a@demo.test", is_superuser=True, is_approved=True)
+        client = Client()
+        client.force_login(admin)
+
+        data = client.get("/api/site/overview/").json()  # /circo7/ by default: Germany
+        self.assertEqual((data["addresses"], data["to_visit"], data["doors_knocked"], data["militants"]), (2, 1, 1, 1))
+        self.assertEqual(data["doors_by_result"]["good_conversation"], 1)
+        self.assertEqual(data["points"], [[52.5, 13.4, "good_conversation"]])
+        lec_data = client.get(f"/api/manage/voter-lists/{lec.id}/addresses/", {"points": 1}).json()
+        self.assertEqual((lec_data["active"], lec_data["points"]), (2, [[52.5, 13.4], [52.5, 13.4]]))
+        self.assertNotIn("points", client.get(f"/api/manage/voter-lists/{lec.id}/addresses/").json())
+        # The users list: the doors each one knocked in all.
+        doors = {u["email"]: u["n_doors"] for u in client.get("/api/manage/users/").json()["users"]}
+        self.assertEqual(doors["m@berlin.test"], 1)
+        by_doors = client.get("/api/manage/users/", {"order": "doors", "desc": "1"}).json()["users"]
+        self.assertEqual(by_doors[0]["email"], "m@berlin.test")
+        from accounts.models import ROLE_RANK, Role
+
+        User.objects.create_user(email="r@berlin.test", organization=berlin, is_approved=True, role=Role.MANAGER)
+        by_role = client.get("/api/manage/users/", {"order": "role", "desc": "1"}).json()["users"]
+        ranks = [ROLE_RANK[Role(u["role"])] for u in by_role]
+        self.assertEqual((by_role[0]["email"], ranks), ("r@berlin.test", sorted(ranks, reverse=True)))
+        empty = client.get("/api/site/overview/", HTTP_X_CIRCONSCRIPTION="4").json()
+        self.assertEqual((empty["addresses"], empty["doors_knocked"], empty["points"]), (0, 0, []))
+        client.force_login(militant)
+        self.assertEqual(client.get("/api/site/overview/").status_code, 403)
+

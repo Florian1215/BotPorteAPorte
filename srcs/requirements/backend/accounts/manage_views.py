@@ -13,7 +13,8 @@ from django.conf import settings
 from django.core.cache import cache
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Case, Count, F, IntegerField, Q, Value, When
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -27,9 +28,10 @@ from canvassing.services import address_import
 
 from .emails import send_account_approved, send_invitation, send_temporary_access
 from .images import InvalidImage, process_logo
-from .models import ROLE_RANK, LoginCode, Organization, Role, TemporaryAccess, User, VoterList, one_day_access_until
-from .permissions import CanValidate, IsSiteAdmin
+from .models import ROLE_RANK, Circonscription, LoginCode, Organization, Role, TemporaryAccess, User, VoterList, one_day_access_until
+from .permissions import CanValidate, IsAdministrator, IsSiteAdmin
 from .serializers import (
+    CirconscriptionSerializer,
     MemberCreateSerializer,
     MemberSerializer,
     MemberUpdateSerializer,
@@ -48,7 +50,7 @@ def with_counts(queryset):
     active = Q(members__is_active=True)
     # Admins attached to the organization count as members (they are listed with them).
     is_admin = Q(members__role=Role.ADMIN) | Q(members__is_superuser=True)
-    return queryset.select_related("voter_list").annotate(
+    return queryset.select_related("voter_list", "circonscription").annotate(
         n_members=Count("members", filter=active & (Q(members__is_approved=True) | is_admin)),
         n_pending=Count(
             "members", filter=active & ~is_admin & Q(members__is_approved=False, members__suspended_at__isnull=True)
@@ -56,11 +58,24 @@ def with_counts(queryset):
     )
 
 
+def working_circonscription(request) -> Circonscription | None:
+    """Constituency of the page (its /circo<number>/ URL): the admin lists only show it."""
+    return Circonscription.from_request(request)
+
+
+def in_circonscription(circonscription: Circonscription | None, prefix: str = "") -> Q:
+    """Filter on the organizations of `circonscription` (`prefix` leads to the organization, e.g. "organization__")."""
+    if circonscription is None:
+        return Q()
+    return Q(**{f"{prefix}circonscription": circonscription})
+
+
 def managed_organization(request, code: str) -> Organization:
-    """The organization `code`, if the user may manage it (its responsable, or a site admin)."""
+    """The organization `code`, if the user may manage it (its responsable, a site admin, or a circo admin of its
+    constituency)."""
     organization = get_object_or_404(with_counts(Organization.objects.all()), code=code)
     user = request.user
-    if user.is_site_admin or (user.can_manage_organization and user.organization_id == organization.id):
+    if user.administers(organization) or (user.can_manage_organization and user.organization_id == organization.id):
         return organization
     raise PermissionDenied("Tu ne peux gérer que ta propre organisation.")
 
@@ -81,16 +96,17 @@ class MemberListView(APIView):
     def get(self, request):
         user = request.user
         code = request.query_params.get("organization")
-        if code and user.is_site_admin:
+        if code and user.is_administrator:
             organization = get_object_or_404(Organization, code=code)
+            if not user.administers(organization):
+                raise PermissionDenied("Cette organisation n'est pas dans ta circonscription.")
         elif user.organization_id:
             organization = user.organization
         else:
             raise ValidationError({"organization": "Choisis une organisation."})
 
+        # Militant·es aguerri·es (CanValidate) see the members too, with their roles; only responsables change them.
         pending = request.query_params.get("status", "pending") == "pending"
-        if not pending and not (user.is_site_admin or user.can_manage_organization):
-            raise PermissionDenied("Seul·es les responsables de l'organisation peuvent gérer les membres.")
 
         yesterday = timezone.localdate() - timedelta(days=1)
         members = User.objects.filter(organization=organization, is_active=True).annotate(
@@ -113,14 +129,16 @@ class MemberListView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        organization = data.get("organization") if me.is_site_admin else None
+        organization = data.get("organization") if me.is_administrator else None
         organization = organization or me.organization
         if organization is None:
             raise ValidationError({"organization": "Choisis une organisation."})
-        if data["role"] != Role.MILITANT and not (me.is_site_admin or me.can_manage_organization):
+        if not (me.administers(organization) or organization.pk == me.organization_id):
+            raise PermissionDenied("Cette organisation n'est pas dans ta circonscription.")
+        if data["role"] != Role.MILITANT and not (me.is_administrator or me.can_manage_organization):
             raise PermissionDenied("Seul·es les responsables de l'organisation peuvent attribuer un rôle.")
-        if ROLE_RANK[Role(data["role"])] > ROLE_RANK[Role(me.effective_role)]:
-            raise PermissionDenied("Tu ne peux pas donner un rôle supérieur au tien.")
+        if not me.can_give_role(data["role"]):
+            raise PermissionDenied("Tu ne peux donner que les rôles en dessous du tien.")
 
         access_until = one_day_access_until(data["access_day"]) if data["access_day"] else None
         member = User.objects.filter(email=data["email"]).first()
@@ -167,7 +185,7 @@ class MemberDetailView(APIView):
 
     def get_member(self, request, pk) -> User:
         member = get_object_or_404(User, pk=pk, is_active=True)
-        if not request.user.is_site_admin and member.organization_id != request.user.organization_id:
+        if not request.user.administers_user(member) and member.organization_id != request.user.organization_id:
             raise PermissionDenied("Ce compte n'appartient pas à ton organisation.")
         if member.is_superuser and not request.user.is_superuser:
             raise PermissionDenied("Ce compte ne peut pas être modifié.")
@@ -193,8 +211,11 @@ class MemberDetailView(APIView):
             raise PermissionDenied("Tu ne peux pas valider ce compte.")
         if other_changes and not me.can_manage_member(member):
             raise PermissionDenied("Seul·es les responsables de l'organisation peuvent modifier les membres.")
-        if "role" in data and ROLE_RANK[Role(data["role"])] > ROLE_RANK[Role(me.effective_role)]:
-            raise PermissionDenied("Tu ne peux pas donner un rôle supérieur au tien.")
+        if "role" in data and data["role"] != member.role and not me.can_give_role(data["role"]):
+            raise PermissionDenied("Tu ne peux donner que les rôles en dessous du tien.")
+        if data.get("role") == Role.CIRCO_ADMIN and data["role"] != member.role:
+            if member.organization_id is None:
+                raise ValidationError({"role": "Rattache d'abord ce compte à un groupe d'action : il administrera sa circonscription."})
 
         for field, value in data.items():
             setattr(member, field, value)
@@ -239,11 +260,12 @@ def processed_logo(upload) -> bytes:
 class OrganizationAdminListView(APIView):
     """Organizations are created once, all at once (name, city, LEC, optional logo); only the logo changes afterwards."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
     parser_classes = [JSONParser, MultiPartParser]
 
     def get(self, request):
-        return Response(OrganizationAdminSerializer(with_counts(Organization.objects.all()), many=True).data)
+        organizations = Organization.objects.filter(in_circonscription(working_circonscription(request)))
+        return Response(OrganizationAdminSerializer(with_counts(organizations), many=True).data)
 
     def post(self, request):
         serializer = OrganizationAdminSerializer(data=request.data)
@@ -251,13 +273,34 @@ class OrganizationAdminListView(APIView):
         upload = request.FILES.get("logo")
         logo = processed_logo(upload) if upload is not None else None
         extra = {"logo": logo, "logo_content_type": "image/webp", "logo_updated_at": timezone.now()} if logo else {}
-        organization = serializer.save(**extra)
+        # The constituency of the URL the organization is created from: not a choice.
+        organization = serializer.save(circonscription=Circonscription.from_request(request), **extra)
+        # No LEC holds the city: a new empty one, named after it, to import afterwards.
+        if organization.voter_list_id is None and str(request.data.get("create_voter_list", "")).lower() in ("1", "true"):
+            organization.voter_list = new_voter_list_for(organization)
+            organization.save(update_fields=["voter_list"])
         return Response(OrganizationAdminSerializer(organization).data, status=status.HTTP_201_CREATED)
 
 
 class OrganizationAdminDetailView(APIView):
     def get(self, request, code):
         return Response(OrganizationAdminSerializer(managed_organization(request, code)).data)
+
+
+# --------------------------------------------------------------------------- constituencies (site admins)
+
+
+def circonscriptions_with_counts():
+    return Circonscription.objects.annotate(n_organizations=Count("organizations"))
+
+
+class CirconscriptionListView(APIView):
+    """The constituencies of the French abroad, to switch between them (fixed: made by migrations)."""
+
+    permission_classes = [IsSiteAdmin]
+
+    def get(self, request):
+        return Response(CirconscriptionSerializer(circonscriptions_with_counts(), many=True).data)
 
 
 class OrganizationLogoUpdateView(APIView):
@@ -285,6 +328,15 @@ class OrganizationLogoUpdateView(APIView):
         return Response(OrganizationAdminSerializer(organization).data)
 
 
+def new_voter_list_for(organization: Organization) -> VoterList:
+    """A new empty LEC named after the organization's city ("LEC Leipzig", "LEC Leipzig 2"…)."""
+    base = f"LEC {organization.city or organization.name}"
+    name, n = base, 2
+    while VoterList.objects.filter(name=name).exists():
+        name, n = f"{base} {n}", n + 1
+    return VoterList.objects.create(name=name, country_code=organization.country_code)
+
+
 class OrganizationVoterListView(APIView):
     """Attach a LEC to an organization created without one (its responsable or a site admin): an existing list
     (shared with the organizations already on it; then only the site admins import it), or a new empty list
@@ -295,7 +347,7 @@ class OrganizationVoterListView(APIView):
         organization = managed_organization(request, code)
         create = bool(request.data.get("create"))
         replacing = organization.voter_list_id is not None
-        if replacing and not request.user.is_site_admin:
+        if replacing and not request.user.administers(organization):
             raise ValidationError({"voter_list": "Cette organisation a déjà une LEC."})
         radius = request.data.get("radius_km", organization.radius_km)
         if radius is not None:  # None: the city only, inside its boundary
@@ -315,11 +367,7 @@ class OrganizationVoterListView(APIView):
             if problem:
                 raise ValidationError({"radius_km": problem})
         if create:
-            base = f"LEC {organization.city or organization.name}"
-            name, n = base, 2
-            while VoterList.objects.filter(name=name).exists():
-                name, n = f"{base} {n}", n + 1
-            voter_list = VoterList.objects.create(name=name, country_code=organization.country_code)
+            voter_list = new_voter_list_for(organization)
         else:
             voter_list = VoterList.objects.filter(pk=request.data.get("voter_list") or 0).first()
             if voter_list is None:
@@ -345,7 +393,7 @@ def importable_voter_list(request, pk: int) -> VoterList:
     of their organization, and only when no other organization depends on it (an import replaces the addresses)."""
     voter_list = get_object_or_404(VoterList, pk=pk)
     user = request.user
-    if user.is_site_admin:
+    if user.is_site_admin or (user.is_circo_admin and administered_voter_lists(user).filter(pk=voter_list.pk).exists()):
         return voter_list
     if not (user.can_manage_organization and voter_list.organizations.filter(pk=user.organization_id).exists()):
         raise PermissionDenied("Tu ne peux importer que la LEC de ton organisation.")
@@ -376,7 +424,7 @@ class VoterListChoicesView(APIView):
 
     def get(self, request):
         user = request.user
-        if not (user.is_site_admin or user.can_manage_organization):
+        if not (user.is_administrator or user.can_manage_organization):
             raise PermissionDenied("Réservé aux responsables d'organisation.")
         return Response(
             [
@@ -386,11 +434,36 @@ class VoterListChoicesView(APIView):
         )
 
 
+def voter_lists_of(circonscription: Circonscription | None):
+    """LECs of a constituency: used by one of its organizations, or of one of its countries."""
+    lists = voter_lists_with_counts()
+    if circonscription is None:
+        return lists
+    ids = VoterList.objects.filter(
+        Q(organizations__circonscription=circonscription) | Q(country_code__in=circonscription.countries)
+    ).values("pk")
+    return lists.filter(pk__in=ids)
+
+
+def administered_voter_lists(user):
+    """The LECs a user may manage in the admin panel: all for site admins, those of their constituency for circo
+    admins."""
+    if user.is_site_admin:
+        return VoterList.objects.all()
+    return VoterList.objects.filter(pk__in=voter_lists_of(user.organization.circonscription).values("pk"))
+
+
+def administered_voter_list(request, pk: int) -> VoterList:
+    if not administered_voter_lists(request.user).filter(pk=pk).exists():
+        raise PermissionDenied("Cette LEC n'est pas dans ta circonscription.") if VoterList.objects.filter(pk=pk).exists() else Http404()
+    return VoterList.objects.get(pk=pk)
+
+
 class VoterListListView(APIView):
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
-        return Response(VoterListSerializer(voter_lists_with_counts(), many=True).data)
+        return Response(VoterListSerializer(voter_lists_of(working_circonscription(request)), many=True).data)
 
     def post(self, request):
         serializer = VoterListSerializer(data=request.data)
@@ -400,13 +473,13 @@ class VoterListListView(APIView):
 
 
 class VoterListDetailView(APIView):
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request, pk):
-        return Response(VoterListSerializer(get_object_or_404(voter_lists_with_counts(), pk=pk)).data)
+        return Response(VoterListSerializer(voter_lists_with_counts().get(pk=administered_voter_list(request, pk).pk)).data)
 
     def patch(self, request, pk):
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        voter_list = administered_voter_list(request, pk)
         serializer = VoterListSerializer(voter_list, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -414,7 +487,7 @@ class VoterListDetailView(APIView):
 
     def delete(self, request, pk):
         """Only an empty list: deleting addresses would delete their visits (statistics) too."""
-        voter_list = get_object_or_404(VoterList, pk=pk)
+        voter_list = administered_voter_list(request, pk)
         if Address.all_objects.filter(voter_list=voter_list).exists():
             raise ValidationError({"detail": "Cette LEC contient des adresses : elle ne peut pas être supprimée."})
         voter_list.delete()
@@ -449,6 +522,9 @@ def last_address_import(voter_list) -> AddressImport | None:
     return job
 
 
+LEC_POINTS_LIMIT = 5000
+
+
 class VoterListAddressesView(APIView):
     def get(self, request, pk):
         voter_list = importable_voter_list(request, pk)
@@ -456,6 +532,10 @@ class VoterListAddressesView(APIView):
             active=Count("id", filter=Q(disabled_at__isnull=True)),
             disabled=Count("id", filter=Q(disabled_at__isnull=False)),
         )
+        if request.query_params.get("points"):
+            # The active addresses as dots for the LEC's map (positions only, no names nor street addresses).
+            active = Address.objects.filter(voter_list=voter_list).only("location")[:LEC_POINTS_LIMIT]
+            counts["points"] = [[round(a.location.y, 5), round(a.location.x, 5)] for a in active]
         return Response(counts)
 
 
@@ -502,7 +582,7 @@ class CityBoundaryView(APIView):
 
     def get(self, request):
         user = request.user
-        if not (user.is_site_admin or user.can_manage_organization):
+        if not (user.is_administrator or user.can_manage_organization):
             raise PermissionDenied("Réservé aux responsables d'organisation.")
         from canvassing.services.city_boundary import boundary_for
 
@@ -522,7 +602,7 @@ class CitySearchView(APIView):
 
     def get(self, request):
         user = request.user
-        if not (user.is_site_admin or user.can_manage_organization):
+        if not (user.is_administrator or user.can_manage_organization):
             raise PermissionDenied("Réservé aux responsables d'organisation.")
         query = " ".join(request.query_params.get("q", "").split())[:80]
         if len(query) < 2:
@@ -570,10 +650,13 @@ class CitySearchView(APIView):
 class EnterOrganizationView(APIView):
     """A site admin switches to another organization (canvasses / manages it as if they had logged into it)."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def post(self, request, code):
-        request.user.organization = get_object_or_404(Organization, code=code)
+        organization = get_object_or_404(Organization, code=code)
+        if not request.user.administers(organization):
+            raise PermissionDenied("Cette organisation n'est pas dans ta circonscription.")
+        request.user.organization = organization
         request.user.save(update_fields=["organization"])
         return Response(MeSerializer(request.user).data)
 
@@ -583,22 +666,61 @@ class EnterOrganizationView(APIView):
 
 USERS_LIMIT = 100
 
+# Sorts of the users list (fields, in order of importance).
+USER_ORDERS = {
+    "name": ["first_name", "last_name", "email"],
+    "organization": ["organization__name"],
+    "role": ["role_rank"],
+    "doors": ["n_doors"],
+}
+# The rank of the role that counts (a superuser is a site admin whatever their role field).
+ROLE_RANK_SQL = Case(
+    When(is_superuser=True, then=Value(ROLE_RANK[Role.ADMIN])),
+    *[When(role=role, then=Value(rank)) for role, rank in ROLE_RANK.items()],
+    default=Value(0),
+    output_field=IntegerField(),
+)
+
 
 def site_users():
-    """Every account (deleted ones excepted), with how many temporary accesses are running or coming."""
+    """Every account (deleted ones excepted), with how many temporary accesses are running or coming and how many
+    doors they knocked in all (every election, the old bot's included once their Telegram account is linked)."""
+    from django.db.models import IntegerField, OuterRef, Subquery
+    from django.db.models.functions import Coalesce
+
+    from canvassing.models import Visit
+
     yesterday = timezone.localdate() - timedelta(days=1)
+    # A subquery, not a second Count: two joins would multiply each other.
+    doors = Visit.objects.filter(user=OuterRef("pk")).order_by().values("user").annotate(n=Count("id")).values("n")
     return User.objects.filter(is_active=True).select_related("organization").annotate(
-        n_accesses=Count("temporary_accesses", filter=Q(temporary_accesses__ends_on__gte=yesterday))
+        n_accesses=Count("temporary_accesses", filter=Q(temporary_accesses__ends_on__gte=yesterday)),
+        n_doors=Coalesce(Subquery(doors, output_field=IntegerField()), 0),
     )
+
+
+def administered_user(request, pk: int) -> User:
+    """An account of the users' list, if the user may administer it (circo admins: their constituency's)."""
+    user = get_object_or_404(site_users(), pk=pk)
+    if not request.user.administers_user(user):
+        raise PermissionDenied("Ce compte n'est pas dans ta circonscription.")
+    return user
+
+
+def administered_access(request, pk: int) -> TemporaryAccess:
+    access = get_object_or_404(TemporaryAccess.objects.select_related("user__organization"), pk=pk)
+    if not request.user.administers_user(access.user):
+        raise PermissionDenied("Cet accès n'est pas dans ta circonscription.")
+    return access
 
 
 class SiteUserListView(APIView):
     """Site admins: every user of the site, whatever their organization (`?q=` searches name, email, organization)."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
-        users = site_users()
+        users = site_users().filter(in_circonscription(working_circonscription(request), "organization__"))
         query = (request.query_params.get("q") or "").strip()
         for word in query.split():
             users = users.filter(
@@ -608,15 +730,24 @@ class SiteUserListView(APIView):
                 | Q(organization__name__icontains=word)
             )
         total = users.count()
-        users = users.order_by("first_name", "email")[:USERS_LIMIT]
+        # `?order=name|organization|role|doors` (`&desc=1`): the list is cut at USERS_LIMIT, so it is sorted here.
+        order = USER_ORDERS.get(request.query_params.get("order") or "")
+        if order is None:
+            users = users.order_by("first_name", "email")
+        else:
+            desc = request.query_params.get("desc") == "1"
+            users = users.annotate(role_rank=ROLE_RANK_SQL).order_by(
+                *[(F(field).desc(nulls_last=True) if desc else F(field).asc(nulls_last=True)) for field in order], "first_name", "email"
+            )
+        users = users[:USERS_LIMIT]
         return Response({"total": total, "users": SiteUserSerializer(users, many=True).data})
 
 
 class SiteUserDetailView(APIView):
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request, pk):
-        user = get_object_or_404(site_users(), pk=pk)
+        user = administered_user(request, pk)
         accesses = user.temporary_accesses.select_related("voter_list", "created_by")
         return Response(
             {"user": SiteUserSerializer(user).data, "accesses": TemporaryAccessSerializer(accesses, many=True).data}
@@ -643,7 +774,7 @@ def zone_voter_lists(lat: float, lon: float, radius_km: float) -> list[dict]:
 class TemporaryAccessZoneView(APIView):
     """How many addresses a zone holds, per LEC (to pick the LEC of a temporary access)."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
         try:
@@ -657,12 +788,41 @@ class TemporaryAccessZoneView(APIView):
         return Response(zone_voter_lists(lat, lon, radius_km))
 
 
+ZONE_POINTS_LIMIT = 3000
+
+
+class TemporaryAccessZoneAddressesView(APIView):
+    """Addresses still to visit in a zone, on the LEC a temporary access would get (the fullest there): dots for
+    the pop-up's preview map only (positions, no street address nor names)."""
+
+    permission_classes = [IsAdministrator]
+
+    def get(self, request):
+        from canvassing.services.scope import within_radius
+
+        try:
+            lat = float(request.query_params["lat"])
+            lon = float(request.query_params["lon"])
+            radius_km = float(request.query_params.get("radius_km", 10))
+        except (KeyError, ValueError):
+            raise ValidationError({"detail": "Position ou rayon invalide."})
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 < radius_km <= 100):
+            raise ValidationError({"detail": "Position ou rayon invalide."})
+        lists = zone_voter_lists(lat, lon, radius_km)
+        if not lists:
+            return Response({"total": 0, "truncated": False, "addresses": []})
+        qs = within_radius(Address.objects.filter(voter_list_id=lists[0]["id"]).available(), lat, lon, radius_km)
+        total = qs.count()
+        points = [[round(a.location.y, 6), round(a.location.x, 6)] for a in qs.only("location")[:ZONE_POINTS_LIMIT]]
+        return Response({"total": total, "truncated": total > len(points), "addresses": points})
+
+
 def check_voter_list(data: dict) -> dict:
     """The LEC of the zone: the one given, else the one with the most addresses there."""
     if data.get("voter_list") is None:
         lists = zone_voter_lists(data["lat"], data["lon"], data["radius_km"])
         if not lists:
-            raise ValidationError({"place": "Aucune adresse de LEC dans cette zone : agrandis le rayon ou choisis un autre lieu."})
+            raise ValidationError({"place": "Attention, cette ville n'est pas rattachée à une LEC."})
         data["voter_list"] = VoterList.objects.get(pk=lists[0]["id"])
     return data
 
@@ -670,10 +830,10 @@ def check_voter_list(data: dict) -> dict:
 class SiteUserAccessListView(APIView):
     """Give a member a temporary access to a zone."""
 
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def post(self, request, pk):
-        user = get_object_or_404(site_users(), pk=pk)
+        user = administered_user(request, pk)
         serializer = TemporaryAccessSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = check_voter_list(dict(serializer.validated_data))
@@ -686,10 +846,10 @@ class SiteUserAccessListView(APIView):
 
 
 class TemporaryAccessDetailView(APIView):
-    permission_classes = [IsSiteAdmin]
+    permission_classes = [IsAdministrator]
 
     def patch(self, request, pk):
-        access = get_object_or_404(TemporaryAccess, pk=pk)
+        access = administered_access(request, pk)
         serializer = TemporaryAccessSerializer(access, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
@@ -705,5 +865,5 @@ class TemporaryAccessDetailView(APIView):
         return Response(TemporaryAccessSerializer(access).data)
 
     def delete(self, request, pk):
-        get_object_or_404(TemporaryAccess, pk=pk).delete()
+        administered_access(request, pk).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

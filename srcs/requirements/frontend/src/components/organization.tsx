@@ -11,13 +11,17 @@ export function OrgLogo({
   organization,
   className = "size-10",
   round = false,
+  bare = false,
 }: {
   organization: Pick<Organization, "name" | "logo_url"> | null;
   className?: string;
   round?: boolean;
+  /** As a block (no inline gap below it). */
+  bare?: boolean;
 }) {
   if (organization?.logo_url) {
-    const frame = round ? "rounded-full object-cover" : "rounded-xl bg-white object-contain p-0.5 ring-1 ring-zinc-950/10";
+    // Just the image, rounded: no white frame nor grey outline around it.
+    const frame = round ? "rounded-full object-cover" : `${bare ? "block " : ""}rounded-xl object-contain`;
     return <img src={organization.logo_url} alt="" className={`${className} shrink-0 ${frame}`} />;
   }
   return (

@@ -1,9 +1,30 @@
-import { CalendarClock, Check, ChevronDown, Crown, Infinity as Permanent, Mail, MapPinned, PauseCircle, PlayCircle, Search, Settings2, Shield, ShieldCheck, User, UserPlus, Users, X, type LucideIcon } from "lucide-react";
+import {
+  CalendarClock,
+  Check,
+  ChevronDown,
+  Crown,
+  Infinity as Permanent,
+  Landmark,
+  Mail,
+  MapPinned,
+  PauseCircle,
+  PlayCircle,
+  Search,
+  Settings2,
+  Shield,
+  ShieldCheck,
+  User,
+  UserPlus,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
+import { useApi } from "../api/query";
 import type { Member, OrganizationAdmin, Role } from "../api/types";
 import { OrgLogo } from "../components/organization";
 import { Alert, Button, DateInput, EmptyState, inputClass, Loading, SectionTitle, Sheet, Spinner } from "../components/ui";
@@ -12,7 +33,7 @@ import { notifyPendingChanged } from "../hooks/usePendingCount";
 import { ROLE_LABEL, ROLES } from "../lib/constants";
 import { accessEnd, todayIso } from "../lib/format";
 
-const RANK: Record<Role, number> = { militant: 0, experienced: 1, manager: 2, admin: 3 };
+const RANK: Record<Role, number> = { militant: 0, experienced: 1, manager: 2, circo_admin: 3, admin: 4 };
 
 /**
  * One list: sign-ups waiting for approval on top, then the members.
@@ -22,7 +43,10 @@ export default function Members() {
   const { user } = useAuth();
   const params = useParams();
   const code = params.code ?? user?.organization?.code ?? "";
-  const canManage = Boolean(user?.is_site_admin || user?.can_manage_organization);
+  const canManage = Boolean(user?.is_administrator || user?.can_manage_organization);
+  // Militant·es aguerri·es see every member and their role (read only); they validate and add militant·es.
+  const canList = Boolean(canManage || user?.can_validate);
+  const myRole = effectiveRole(user);
   const [pending, setPending] = useState<Member[] | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [organization, setOrganization] = useState<OrganizationAdmin | null>(null);
@@ -36,16 +60,19 @@ export default function Members() {
     api<Member[]>("/manage/members/", { query: { organization: code, status: "pending" } })
       .then(setPending)
       .catch((e) => setError(errorMessage(e)));
-    if (canManage)
+    if (canList)
       api<Member[]>("/manage/members/", { query: { organization: code, status: "active" } })
         .then(setMembers)
         .catch((e) => setError(errorMessage(e)));
     else setMembers([]);
-  }, [code, canManage]);
+  }, [code, canList]);
 
   useEffect(load, [load]);
   useEffect(() => {
-    if (canManage && code) api<OrganizationAdmin>(`/manage/organizations/${code}/`).then(setOrganization).catch(() => null);
+    if (canManage && code)
+      api<OrganizationAdmin>(`/manage/organizations/${code}/`)
+        .then(setOrganization)
+        .catch(() => null);
   }, [canManage, code]);
 
   const matches = (m: Member) => `${m.first_name} ${m.last_name} ${m.email}`.toLowerCase().includes(search.trim().toLowerCase());
@@ -54,7 +81,7 @@ export default function Members() {
 
   const approved = (m: Member) => {
     setPending((list) => (list ?? []).filter((p) => p.id !== m.id));
-    if (canManage) setMembers((list) => [...(list ?? []), m].sort((a, b) => displayName(a).localeCompare(displayName(b))));
+    if (canList) setMembers((list) => [...(list ?? []), m].sort((a, b) => displayName(a).localeCompare(displayName(b))));
     notifyPendingChanged();
   };
   const refused = (id: number) => {
@@ -69,11 +96,11 @@ export default function Members() {
 
   return (
     <Sheet
-      title={canManage ? `Membres${members ? ` (${members.length})` : ""}` : "Inscriptions à valider"}
+      title={canList ? `Membres${members ? ` (${members.length})` : ""}` : "Inscriptions à valider"}
       subtitle={
         <span className="flex items-center gap-1.5">
           {organization?.name ?? user?.organization?.name}
-          {user?.is_site_admin && params.code && (
+          {user?.is_administrator && params.code && (
             <Link to={`/organizations/${code}`} className="inline-flex items-center gap-1 font-semibold text-brand-600">
               <Settings2 className="size-3.5" /> réglages
             </Link>
@@ -92,13 +119,13 @@ export default function Members() {
       {adding && (
         <AddMember
           organization={code}
-          myRole={canManage ? (user?.role ?? "militant") : null}
+          myRole={canManage ? myRole : null}
           onCancel={() => setAdding(false)}
           onAdded={(m) => {
             setAdding(false);
             setAdded(`${m.email} peut maintenant se connecter.`);
             setPending((list) => (list ?? []).filter((p) => p.id !== m.id));
-            if (canManage) setMembers((list) => [...(list ?? []).filter((x) => x.id !== m.id), m]);
+            if (canList) setMembers((list) => [...(list ?? []).filter((x) => x.id !== m.id), m]);
             notifyPendingChanged();
           }}
         />
@@ -117,7 +144,8 @@ export default function Members() {
       {visiblePending && visiblePending.length > 0 && (
         <>
           <SectionTitle>
-            À valider <span className="ml-1 rounded-full bg-brand-600 px-1.5 py-0.5 text-xs text-white tabular-nums">{visiblePending.length}</span>
+            À valider{" "}
+            <span className="ml-1 rounded-full bg-brand-600 px-1.5 py-0.5 text-xs text-white tabular-nums">{visiblePending.length}</span>
           </SectionTitle>
           {visiblePending.map((m) => (
             <PendingCard key={m.id} member={m} onApproved={approved} onRefused={refused} />
@@ -125,7 +153,7 @@ export default function Members() {
         </>
       )}
 
-      {canManage && visibleMembers && visibleMembers.length > 0 && (
+      {canList && visibleMembers && visibleMembers.length > 0 && (
         <>
           {visiblePending && visiblePending.length > 0 && <div className="h-1" />}
           <div className="-mx-3 divide-y divide-zinc-950/[0.06]">
@@ -134,19 +162,22 @@ export default function Members() {
                 key={m.id}
                 member={m}
                 isMe={m.id === user?.id}
-                myRole={user?.role ?? "militant"}
+                // Not a responsable: the roles are shown, not changeable (no menu).
+                myRole={canManage ? myRole : "militant"}
                 onChange={(changed) => updated({ ...m, ...changed })}
                 // The user page (temporary accesses) is the site admins'.
-                to={user?.is_site_admin ? `/users/${m.id}` : undefined}
+                to={user?.is_administrator ? `/users/${m.id}` : undefined}
               />
             ))}
           </div>
         </>
       )}
 
-      {!loading && visiblePending?.length === 0 && (!canManage || visibleMembers?.length === 0) && (
-        <EmptyState icon={search ? Search : Users} title={search ? "Aucun résultat" : canManage ? "Aucun membre" : "Aucune inscription en attente"}>
-        </EmptyState>
+      {!loading && visiblePending?.length === 0 && (!canList || visibleMembers?.length === 0) && (
+        <EmptyState
+          icon={search ? Search : Users}
+          title={search ? "Aucun résultat" : canList ? "Aucun membre" : "Aucune inscription en attente"}
+        ></EmptyState>
       )}
     </Sheet>
   );
@@ -158,10 +189,22 @@ function displayName(m: Member) {
 
 function Avatar({ member }: { member: Member }) {
   const letter = (member.first_name || member.email).trim().charAt(0).toUpperCase();
-  return <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">{letter}</span>;
+  return (
+    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
+      {letter}
+    </span>
+  );
 }
 
-function PendingCard({ member, onApproved, onRefused }: { member: Member; onApproved: (m: Member) => void; onRefused: (id: number) => void }) {
+function PendingCard({
+  member,
+  onApproved,
+  onRefused,
+}: {
+  member: Member;
+  onApproved: (m: Member) => void;
+  onRefused: (id: number) => void;
+}) {
   const [busy, setBusy] = useState<"approve" | "refuse" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,7 +212,8 @@ function PendingCard({ member, onApproved, onRefused }: { member: Member; onAppr
     setBusy(kind);
     setError(null);
     try {
-      if (kind === "approve") onApproved(await api<Member>(`/manage/members/${member.id}/`, { method: "PATCH", body: { is_approved: true } }));
+      if (kind === "approve")
+        onApproved(await api<Member>(`/manage/members/${member.id}/`, { method: "PATCH", body: { is_approved: true } }));
       else {
         await api(`/manage/members/${member.id}/`, { method: "DELETE" });
         onRefused(member.id);
@@ -254,24 +298,7 @@ export function UserRow({
           <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
         </div>
         <div className="flex items-center justify-between gap-2">
-          <p className="min-w-0 truncate text-sm text-zinc-500">
-            {suspended ? (
-              <span className="font-medium text-zinc-500">
-                <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
-                Accès suspendu
-              </span>
-            ) : member.access_until ? (
-              <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
-                <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
-                {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
-              </span>
-            ) : (
-              <>
-                {member.email}
-                {pending && <span className="text-amber-600"> · à valider</span>}
-              </>
-            )}
-          </p>
+          <StatusLine member={member} />
           {!showOrganization && accesses}
         </div>
         {showOrganization && (
@@ -279,7 +306,11 @@ export function UserRow({
             <p className="flex min-w-0 items-center gap-1.5">
               {member.organization_name ? (
                 <>
-                  <OrgLogo organization={{ name: member.organization_name, logo_url: member.organization_logo_url ?? null }} className="size-4 text-[9px]" round />
+                  <OrgLogo
+                    organization={{ name: member.organization_name, logo_url: member.organization_logo_url ?? null }}
+                    className="size-4 text-[9px]"
+                    round
+                  />
                   <span className="truncate font-medium">{member.organization_name}</span>
                 </>
               ) : (
@@ -289,6 +320,57 @@ export function UserRow({
             {accesses}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** Under the name: email (and "à valider"), or the suspension / one-day access. */
+function StatusLine({ member }: { member: UserRowData }) {
+  const suspended = !member.is_approved && member.suspended_at !== null;
+  const pending = !member.is_approved && member.suspended_at === null && member.role !== "admin";
+  const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
+  return (
+    <p className="min-w-0 truncate text-sm text-zinc-500">
+      {suspended ? (
+        <span className="font-medium text-zinc-500">
+          <PauseCircle className="mr-1 inline size-3.5 -translate-y-px" />
+          Accès suspendu
+        </span>
+      ) : member.access_until ? (
+        <span className={expired ? "font-medium text-zinc-500" : "font-medium text-sky-700"}>
+          <CalendarClock className="mr-1 inline size-3.5 -translate-y-px" />
+          {expired ? "Accès d'un jour terminé" : `Accès d'un jour, jusqu'au ${accessEnd(member.access_until)}`}
+        </span>
+      ) : (
+        <>
+          {member.email}
+          {pending && <span className="text-amber-600"> · à valider</span>}
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Avatar, name ("(toi)", never logged in) and status line of a user: the first cell of the site admins' users table. */
+export function UserIdentity({ member, isMe }: { member: UserRowData; isMe: boolean }) {
+  const suspended = !member.is_approved && member.suspended_at !== null;
+  const pending = !member.is_approved && member.suspended_at === null && member.role !== "admin";
+  const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
+  const neverLoggedIn = !suspended && !member.access_until && !pending && !member.last_login;
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
+        <Avatar member={member} />
+      </div>
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
+            {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
+          </p>
+          {neverLoggedIn && <NeverLoggedIn />}
+        </div>
+        <StatusLine member={member} />
       </div>
     </div>
   );
@@ -311,7 +393,17 @@ function NeverLoggedIn() {
  * The member's role label; tap it to change their rights, make a temporary access permanent or suspend them
  * (a suspended member: "Réactiver" instead). Used by the members list and the site admins' users list.
  */
-export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; isMe: boolean; myRole: Role; onChange: (m: Member) => void }) {
+export function RoleMenu({
+  member,
+  isMe,
+  myRole,
+  onChange,
+}: {
+  member: Member;
+  isMe: boolean;
+  myRole: Role;
+  onChange: (m: Member) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmSuspend, setConfirmSuspend] = useState(false);
@@ -320,7 +412,8 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
   const popup = useRef<HTMLDivElement>(null);
   // Rendered in a portal (fixed position) so the sheet's scroll area can't clip it.
   const [pos, setPos] = useState<{ right: number; top?: number; bottom?: number } | null>(null);
-  const editable = !isMe && RANK[member.role] <= RANK[myRole];
+  // Site admins change anyone; the others only someone below them.
+  const editable = !isMe && (myRole === "admin" || RANK[member.role] < RANK[myRole]);
   const suspended = !member.is_approved && member.suspended_at !== null;
 
   // Open below the label, or above it when there isn't enough room below in the viewport.
@@ -332,7 +425,9 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
       const height = (popup.current?.offsetHeight ?? 0) + 8;
       const below = window.innerHeight - anchor.bottom;
       const right = Math.max(8, window.innerWidth - anchor.right);
-      setPos(below < height && anchor.top > below ? { right, bottom: window.innerHeight - anchor.top + 6 } : { right, top: anchor.bottom + 6 });
+      setPos(
+        below < height && anchor.top > below ? { right, bottom: window.innerHeight - anchor.top + 6 } : { right, top: anchor.bottom + 6 },
+      );
     };
     place();
     window.addEventListener("resize", place);
@@ -371,25 +466,37 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
 
   return (
     <div ref={menu} className="relative shrink-0">
-        {suspended ? (
-          editable && (
-            <>
-              <Button variant="secondary" size="sm" icon={PlayCircle} loading={busy === "reactivate"} onClick={() => patch({ is_approved: true }, "reactivate")}>
-                Réactiver
-              </Button>
-              {error && <p className="absolute top-full right-0 mt-1 w-48 text-right text-xs text-red-600">{error}</p>}
-            </>
-          )
-        ) : editable ? (
-          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu" className="rounded-full active:opacity-80">
-            <RoleBadge role={member.role} chevron />
-          </button>
-        ) : (
-          <RoleBadge role={member.role} />
-        )}
+      {suspended ? (
+        editable && (
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={PlayCircle}
+              loading={busy === "reactivate"}
+              onClick={() => patch({ is_approved: true }, "reactivate")}
+            >
+              Réactiver
+            </Button>
+            {error && <p className="absolute top-full right-0 mt-1 w-48 text-right text-xs text-red-600">{error}</p>}
+          </>
+        )
+      ) : editable ? (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          className="rounded-full active:opacity-80"
+        >
+          <RoleBadge role={member.role} chevron />
+        </button>
+      ) : (
+        <RoleBadge role={member.role} />
+      )}
 
-        {open &&
-          createPortal(
+      {open &&
+        createPortal(
           <div
             ref={popup}
             role="menu"
@@ -397,7 +504,7 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
             className="fixed z-[1150] w-64 rounded-2xl bg-white p-1.5 shadow-float ring-1 ring-zinc-950/10"
           >
             {error && <p className="px-2.5 py-1.5 text-xs text-red-600">{error}</p>}
-            {ROLES.filter((r) => RANK[r.value] <= RANK[myRole]).map((r) => {
+            {ROLES.filter((r) => canGiveRole(myRole, r.value) || r.value === member.role).map((r) => {
               const Icon = ROLE_ICONS[r.value];
               const current = r.value === member.role;
               return (
@@ -416,7 +523,11 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
                     <Icon className="size-3.5" />
                   </span>
                   <span className="min-w-0 flex-1 text-sm font-semibold">{r.label}</span>
-                  {busy === r.value ? <Spinner className="size-4 text-brand-600" /> : current && <Check className="size-4 shrink-0 text-brand-600" strokeWidth={3} />}
+                  {busy === r.value ? (
+                    <Spinner className="size-4 text-brand-600" />
+                  ) : (
+                    current && <Check className="size-4 shrink-0 text-brand-600" strokeWidth={3} />
+                  )}
                 </button>
               );
             })}
@@ -428,7 +539,8 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
                 onClick={() => patch({ access_until: null }, "permanent")}
                 className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold active:bg-zinc-50"
               >
-                {busy === "permanent" ? <Spinner className="size-4 text-brand-600" /> : <Permanent className="size-4" />} Rendre l'accès permanent
+                {busy === "permanent" ? <Spinner className="size-4 text-brand-600" /> : <Permanent className="size-4" />} Rendre l'accès
+                permanent
               </button>
             )}
             {confirmSuspend ? (
@@ -455,28 +567,33 @@ export function RoleMenu({ member, isMe, myRole, onChange }: { member: Member; i
           </div>,
           document.body,
         )}
-      </div>
+    </div>
   );
 }
 
 /** The email (the person fills in their name at their first login) and, for responsables, the role. */
-function AddMember({
-  organization,
+export function AddMember({
+  organization: fixedOrganization,
   myRole,
   onCancel,
   onAdded,
 }: {
-  organization: string;
+  /** The GA the person joins; null: picked in the form (admin panel, Utilisateurs). */
+  organization: string | null;
   /** Role of the person adding, when they can give roles (responsables); null: militant·e only. */
   myRole: Role | null;
   onCancel: () => void;
   onAdded: (m: Member) => void;
 }) {
   const [email, setEmail] = useState("");
+  const [picked, setPicked] = useState("");
+  const organization = fixedOrganization ?? picked;
+  // The GAs of the constituency, when the form has to ask for one.
+  const { data: organizations } = useApi<OrganizationAdmin[]>("/manage/organizations/", undefined, { enabled: fixedOrganization === null });
   const [role, setRole] = useState<Role>("militant");
   const [oneDay, setOneDay] = useState(false);
   const [day, setDay] = useState(todayIso);
-  const roles = myRole ? ROLES.filter((r) => RANK[r.value] <= RANK[myRole]) : [];
+  const roles = myRole ? ROLES.filter((r) => canGiveRole(myRole, r.value)) : [];
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -485,7 +602,9 @@ function AddMember({
     setLoading(true);
     setError(null);
     try {
-      onAdded(await api<Member>("/manage/members/", { method: "POST", body: { email, organization, role, access_day: oneDay ? day : null } }));
+      onAdded(
+        await api<Member>("/manage/members/", { method: "POST", body: { email, organization, role: oneDay ? "militant" : role, access_day: oneDay ? day : null } }),
+      );
     } catch (err) {
       setError(errorMessage(err));
       setLoading(false);
@@ -493,10 +612,8 @@ function AddMember({
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-2xl bg-zinc-50 p-3.5 ring-1 ring-zinc-950/5">
-      <p className="text-xs leading-relaxed text-zinc-500">
-        Validé·e d'office : la personne reçoit une invitation et n'a qu'à se connecter avec cette adresse.
-      </p>
+    // In the admin pop-up (no fixed GA): no box of its own, the pop-up is the box.
+    <form onSubmit={submit} className={fixedOrganization === null ? "space-y-3" : "space-y-3 rounded-2xl bg-zinc-50 p-3.5 ring-1 ring-zinc-950/5"}>
       {error && <Alert>{error}</Alert>}
       <div className="relative">
         <Mail className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />
@@ -512,18 +629,43 @@ function AddMember({
           autoFocus
         />
       </div>
+      {fixedOrganization === null && (
+        <div className="relative">
+          <ChevronDown className="pointer-events-none absolute top-1/2 right-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />
+          <select
+            className={`${inputClass} appearance-none pr-10 ${picked ? "" : "text-zinc-400"}`}
+            value={picked}
+            onChange={(e) => setPicked(e.target.value)}
+            aria-label="Groupe d'action"
+            required
+          >
+            <option value="" disabled>
+              {organizations ? "Groupe d'action…" : "Chargement…"}
+            </option>
+            {organizations?.map((o) => (
+              <option key={o.code} value={o.code} className="text-zinc-900">
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="space-y-2 rounded-xl bg-white p-2.5 ring-1 ring-zinc-950/5">
         <label className="flex cursor-pointer items-center gap-2.5">
-          <input type="checkbox" className="size-5 shrink-0 accent-brand-600" checked={oneDay} onChange={(e) => setOneDay(e.target.checked)} />
+          <input
+            type="checkbox"
+            className="size-5 shrink-0 accent-brand-600"
+            checked={oneDay}
+            onChange={(e) => setOneDay(e.target.checked)}
+          />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">Accès d'une journée</span>
           </span>
         </label>
-        {oneDay && (
-          <DateInput value={day} min={todayIso()} onChange={setDay} aria-label="Jour de l'accès" required />
-        )}
+        {oneDay && <DateInput value={day} min={todayIso()} onChange={setDay} aria-label="Jour de l'accès" required />}
       </div>
-      {roles.length > 1 && (
+      {/* A one-day access is a plain militant·e: no role to pick. */}
+      {roles.length > 1 && !oneDay && (
         <div role="radiogroup" aria-label="Rôle" className="space-y-1">
           <p className="px-0.5 text-xs font-semibold text-zinc-500">Rôle</p>
           {roles.map((r) => {
@@ -571,21 +713,50 @@ function AddMember({
   );
 }
 
-const ROLE_ICONS: Record<Role, LucideIcon> = { militant: User, experienced: ShieldCheck, manager: Shield, admin: Crown };
+const ROLE_ICONS: Record<Role, LucideIcon> = {
+  militant: User,
+  experienced: ShieldCheck,
+  manager: Shield,
+  circo_admin: Landmark,
+  admin: Crown,
+};
 
 const ROLE_STYLES: Record<Role, string> = {
   militant: "bg-zinc-100 text-zinc-600",
   experienced: "bg-sky-50 text-sky-700",
   manager: "bg-brand-50 text-brand-700",
+  circo_admin: "bg-violet-50 text-violet-700",
   admin: "bg-zinc-900 text-white",
 };
 
-const SHORT_ROLE: Record<Role, string> = { militant: "Militant·e", experienced: "Aguerri·e", manager: "Responsable", admin: "Admin" };
+const SHORT_ROLE: Record<Role, string> = {
+  militant: "Militant·e",
+  experienced: "Aguerri·e",
+  manager: "Responsable",
+  circo_admin: "Admin circo",
+  admin: "Admin",
+};
+
+/**
+ * The roles one may give: site admins any; the others only those below their own (circo admin → up to Responsable
+ * GA, Responsable GA → up to Militant·e aguerri·e, Militant·e aguerri·e → Militant·e). Same rule as the server.
+ */
+export function canGiveRole(myRole: Role, role: Role): boolean {
+  return myRole === "admin" || RANK[role] < RANK[myRole];
+}
+
+/** The role that counts for the rights: a site admin (superuser too) is "admin" whatever their role field. */
+export function effectiveRole(user: { role: Role; is_site_admin?: boolean } | null | undefined): Role {
+  return user?.is_site_admin ? "admin" : (user?.role ?? "militant");
+}
 
 export function RoleBadge({ role, chevron = false }: { role: Role; chevron?: boolean }) {
   const Icon = ROLE_ICONS[role];
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full py-1 pr-2 pl-2 text-xs font-semibold ${ROLE_STYLES[role]}`} title={ROLE_LABEL[role]}>
+    <span
+      className={`inline-flex items-center gap-1 rounded-full py-1 pr-2 pl-2 text-xs font-semibold ${ROLE_STYLES[role]}`}
+      title={ROLE_LABEL[role]}
+    >
       <Icon className="size-3.5" />
       {SHORT_ROLE[role]}
       {chevron && <ChevronDown className="size-3.5 opacity-60" />}

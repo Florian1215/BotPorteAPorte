@@ -1,4 +1,4 @@
-import { ArrowRight, CircleStop, Clock, Flag, Footprints, House, Mail, MailX, Navigation, PartyPopper, Plus, Route as RouteIcon, SkipForward, Undo2, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, CircleStop, Clock, Flag, Footprints, House, Mail, MailX, Navigation, Route as RouteIcon, Share2, SkipForward, Undo2, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Marker, Polyline } from "react-leaflet";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -6,7 +6,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, errorMessage } from "../api/client";
 import type { AbsentDetail, ResultValue, Stop, Tour } from "../api/types";
 import { FitBounds, FlyTo, MapLayers, PinMarker, stopIcon } from "../components/map";
-import { Alert, Button, Card, OverlaySpinner, ResultButtons, Sheet, StatTile } from "../components/ui";
+import TourStory, { recapOfTour } from "../components/TourStory";
+import { Alert, Button, OverlaySpinner, ResultButtons, Sheet, StatTile } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { ABSENT_DETAIL_BY_VALUE, NAVIGATION_APPS, RESULT_BY_VALUE, formatDistance, formatDuration, navigationUrl } from "../lib/constants";
 
@@ -222,9 +223,18 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
   // The doors still to do in order, without those skipped for later.
   const toVisit = remaining.filter((s) => !skipped.has(s.id));
   const skippedGroups = groups.filter((g) => g.stops.some((s) => !s.result) && g.stops.every((s) => s.result || skipped.has(s.id)));
-  const current: Stop | undefined = tour.stops.find((s) => s.id === selectedId) ?? toVisit[0];
-  const group = current ? groups.find((g) => g.stops.some((s) => s.id === current.id)) : undefined;
   const visitedCount = tour.stops.length - remaining.length;
+  // Every door done: stay on the last person visited (their feedback can still be changed), with "Terminer".
+  const allDone = !isDraft && tour.stops.length > 0 && remaining.length === 0;
+  const lastVisited = useMemo(
+    () =>
+      [...tour.stops]
+        .filter((st) => st.result && st.visited_at)
+        .sort((x, y) => (x.visited_at! < y.visited_at! ? 1 : x.visited_at! > y.visited_at! ? -1 : y.position - x.position))[0],
+    [tour.stops],
+  );
+  const current: Stop | undefined = tour.stops.find((s) => s.id === selectedId) ?? toVisit[0] ?? (allDone ? lastVisited : undefined);
+  const group = current ? groups.find((g) => g.stops.some((s) => s.id === current.id)) : undefined;
 
   // People already visited, in the order they were done: what "back" walks through.
   const history = useMemo(
@@ -422,18 +432,14 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       </>
     );
 
-  // Everybody visited: let them correct the last feedback before closing the tour.
-  if (!current || (remaining.length === 0 && selectedId === null))
+  // Only skipped addresses left: go back to one of them, or finish (they are released).
+  if (!current)
     return (
       <>
         {layers}
         <Sheet
           title={skippedGroups.length ? `${skippedGroups.length} adresse${skippedGroups.length > 1 ? "s" : ""} passée${skippedGroups.length > 1 ? "s" : ""}` : "Toutes les portes sont faites"}
-          subtitle={
-            skippedGroups.length
-              ? "Retournes-y maintenant, ou termine la tournée : elles seront libérées pour les autres militant·es."
-              : "Vérifie ton dernier retour puis termine la tournée."
-          }
+          subtitle="Retournes-y maintenant, ou termine la tournée : elles seront libérées pour les autres militant·es."
           footer={
             <Button className="w-full" icon={Flag} loading={busy === "finish"} onClick={finish}>
               Terminer la tournée
@@ -504,7 +510,16 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
             </a>
           </span>
         }
-        footer={<StopTourButton confirm={confirmStop} setConfirm={setConfirmStop} busy={busy === "finish"} onStop={finish} back={nextLink || backLink} empty={visitedCount === 0} />}
+        footer={
+          allDone ? (
+            // The last door is done: no "back" / "stop" any more, just finish (then the recap, to share).
+            <Button className="w-full" icon={Flag} loading={busy === "finish"} onClick={finish}>
+              Terminer la tournée
+            </Button>
+          ) : (
+            <StopTourButton confirm={confirmStop} setConfirm={setConfirmStop} busy={busy === "finish"} onStop={finish} back={nextLink || backLink} empty={visitedCount === 0} />
+          )
+        }
       >
         <div className="flex items-center gap-3">
           <span className="flex h-7 items-center rounded-lg bg-zinc-900 px-2 text-xs font-semibold text-white tabular-nums">#{people[0].position + 1}</span>
@@ -630,29 +645,35 @@ function StopTourButton({
 
 function TourSummary({ tour }: { tour: Tour }) {
   const s = tour.summary;
+  const { user } = useAuth();
+  // The recap as an Instagram story (photo + recap).
+  const [sharing, setSharing] = useState(false);
   const PromiseIcon = RESULT_BY_VALUE.commitment_to_vote.icon;
   return (
     <Sheet
       title={
         <span className="flex items-center gap-2">
-          Tournée terminée <PartyPopper className="size-5 text-brand-600" />
+          Tournée terminée <span aria-hidden>🎉</span>
         </span>
       }
       subtitle="Les militant·es te remercient pour cette tournée de porte-à-porte, camarade !"
+      footerDivider={false}
       footer={
         <div className="grid grid-cols-2 gap-2">
           <Link to="/" className="flex min-h-12 items-center justify-center gap-2 rounded-2xl font-semibold text-zinc-800 ring-1 ring-zinc-950/10 active:bg-zinc-50">
             <House className="size-[18px]" /> Accueil
           </Link>
-          <Link
-            to="/tours/new/free"
+          <button
+            type="button"
+            onClick={() => setSharing(true)}
             className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-brand-600 font-semibold text-white active:bg-brand-700"
           >
-            <Plus className="size-[18px]" /> Nouvelle tournée
-          </Link>
+            <Share2 className="size-[18px]" /> Partager
+          </button>
         </div>
       }
     >
+      {sharing && <TourStory recap={recapOfTour(tour)} tourIds={[tour.id]} organization={user?.organization ? { name: user.organization.name, logo_url: user.organization.logo_url ?? null } : null} onClose={() => setSharing(false)} />}
       {/* promesses de vote first (highlighted), then bonnes conversations, then absent·es */}
       <div className="grid grid-cols-3 gap-2">
         <StatTile value={s.commitment_to_vote} label={`promesse${s.commitment_to_vote > 1 ? "s" : ""} de vote`} icon={PromiseIcon} accent />
@@ -661,12 +682,13 @@ function TourSummary({ tour }: { tour: Tour }) {
       </div>
 
       {(s.not_interested > 0 || s.do_not_contact > 0 || s.address_failure > 0 || s.not_visited > 0) && (
-        <Card className="divide-y divide-zinc-950/5">
+        // No frame: plain rows, each only when there are some.
+        <div className="divide-y divide-zinc-950/[0.07]">
           {s.not_interested > 0 && <Row label="Personnes peu intéressées" value={s.not_interested} />}
           {s.do_not_contact > 0 && <Row label="Ne plus déranger" value={s.do_not_contact} />}
           {s.address_failure > 0 && <Row label="Adresses introuvables" value={s.address_failure} />}
           {s.not_visited > 0 && <Row label="Adresses non visitées (libérées)" value={s.not_visited} />}
-        </Card>
+        </div>
       )}
     </Sheet>
   );
@@ -695,7 +717,7 @@ function ResultDot({ value, small = false }: { value: ResultValue; small?: boole
 
 function Row({ label, value }: { label: string; value: number }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-zinc-600">
+    <div className="flex items-center justify-between gap-3 px-0.5 py-2.5 text-sm text-zinc-600">
       <span>{label}</span>
       <span className="font-semibold text-zinc-900 tabular-nums">{value}</span>
     </div>

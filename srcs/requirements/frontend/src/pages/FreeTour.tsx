@@ -9,7 +9,7 @@ import ActiveTourAlert, { activeTourId } from "../components/ActiveTourAlert";
 import type { FreeTourPreview, LatLon, Tour } from "../api/types";
 import LocationStatus from "../components/LocationStatus";
 import { FitBounds, MapClick, MapLayers, PinMarker, useFlyTo } from "../components/map";
-import { Alert, Button, Chips, Sheet } from "../components/ui";
+import { Alert, Button, Sheet, StepSlider } from "../components/ui";
 import { useGeo } from "../hooks/useGeolocation";
 import { RADIUS_OPTIONS_KM, formatKm } from "../lib/constants";
 import { areaPoints } from "../lib/geo";
@@ -174,7 +174,7 @@ export default function FreeTour() {
             <LocateFixed className="size-4" /> Utiliser ma position comme arrivée
           </button>
         )}
-        {step === "radius" && <Chips options={RADIUS_OPTIONS_KM} value={radius} onChange={setRadius} format={formatKm} />}
+        {step === "radius" && <StepSlider options={RADIUS_OPTIONS_KM} value={radius ?? RADIUS_OPTIONS_KM[0]} onChange={setRadius} format={formatKm} label="Rayon" />}
         {step === "radius" && (
           <p className="flex items-center gap-2 text-sm text-zinc-600">
             {previewing && !preview ? (

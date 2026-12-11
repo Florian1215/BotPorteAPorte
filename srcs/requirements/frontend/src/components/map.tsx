@@ -1,7 +1,8 @@
 import { LeafletContext, createLeafletContext } from "@react-leaflet/core";
 import L from "leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AttributionControl, Circle, CircleMarker, MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import type { GeoJsonObject } from "geojson";
+import { AttributionControl, Circle, CircleMarker, GeoJSON, MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
 
 import { api } from "../api/client";
 import type { LatLon } from "../api/types";
@@ -281,4 +282,101 @@ export function PinMarker({
     [color, label, kind],
   );
   return <Marker position={[point.lat, point.lon]} icon={icon} interactive={false} />;
+}
+
+type MiniArea = { lat: number; lon: number; radius_km: number | null; boundary?: GeoJsonObject | null };
+
+const MINI_AREA_STYLE = { color: "#0369a1", weight: 2, fillOpacity: 0.12 };
+
+/**
+ * A small map of its own (not the shared full-screen one), e.g. in a pop-up or next to a form: a zone around a
+ * city fitted in view, the circle of `radius_km`, or with `radius_km` null the city's `boundary` (a dot while it
+ * loads). The default view while there is no zone.
+ */
+export function MiniMap({
+  area,
+  points,
+  className = "",
+}: {
+  area: MiniArea | null;
+  /** Addresses as small dots, [lat, lon] (red), or [lat, lon, color]. With no `area`, the map fits them. */
+  points?: ([number, number] | [number, number, string])[];
+  className?: string;
+}) {
+  const { tiles, onTileLoad, onTileError } = useTileConfig();
+  const boundary = area && area.radius_km === null ? (area.boundary ?? null) : null;
+  return (
+    <div className={`relative overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-zinc-950/10 ${className}`}>
+      <MapContainer center={DEFAULT_CENTER} zoom={4} className="absolute inset-0 z-0" zoomControl={false} attributionControl={false} preferCanvas>
+        {tiles && (
+          <TileLayer
+            key={tiles.tile_url}
+            attribution={tiles.attribution}
+            url={tiles.tile_url}
+            maxZoom={20}
+            maxNativeZoom={tiles.provider === "osm" ? 19 : 18}
+            eventHandlers={{ tileload: onTileLoad, tileerror: onTileError }}
+          />
+        )}
+        <AttributionControl position="bottomright" prefix={false} />
+        {area && area.radius_km !== null && (
+          <Circle center={[area.lat, area.lon]} radius={area.radius_km * 1000} interactive={false} pathOptions={MINI_AREA_STYLE} />
+        )}
+        {boundary && <GeoJSON key={JSON.stringify(boundary).length} data={boundary} interactive={false} style={MINI_AREA_STYLE} />}
+        {area && area.radius_km === null && !boundary && (
+          <CircleMarker center={[area.lat, area.lon]} radius={6} interactive={false} pathOptions={{ ...MINI_AREA_STYLE, fillOpacity: 0.8 }} />
+        )}
+        {/* Dots above the zone. */}
+        {points?.map(([lat, lon, color], i) => (
+          <CircleMarker
+            key={i}
+            center={[lat, lon]}
+            radius={points.length > 500 ? 2.5 : 4}
+            interactive={false}
+            pathOptions={{ color: "white", weight: points.length > 500 ? 0.5 : 1, fillColor: color ?? "#d1271c", fillOpacity: 0.9 }}
+          />
+        ))}
+        <FitArea area={area} boundary={boundary} points={area ? undefined : points} />
+      </MapContainer>
+    </div>
+  );
+}
+
+/** Keeps the zone of a MiniMap in view (and the map sized to its box, which may appear after it). */
+function FitArea({
+  area,
+  boundary,
+  points,
+}: {
+  area: MiniArea | null;
+  boundary: GeoJsonObject | null;
+  points?: ([number, number] | [number, number, string])[];
+}) {
+  const map = useMap();
+  const key = area ? `${area.lat},${area.lon},${area.radius_km},${boundary ? "b" : ""}` : `points-${points?.length ?? 0}`;
+  useEffect(() => {
+    map.invalidateSize();
+    if (!area) {
+      // No zone: the dots, all in view.
+      if (points && points.length > 0) {
+        const bounds = L.latLngBounds(points.map(([lat, lon]) => [lat, lon] as [number, number]));
+        if (bounds.isValid()) map.fitBounds(bounds, { padding: [20, 20], maxZoom: 13 });
+      }
+      return;
+    }
+    let bounds: L.LatLngBounds;
+    if (area.radius_km !== null) {
+      const dLat = area.radius_km / 111.32;
+      const dLon = area.radius_km / (111.32 * Math.cos((area.lat * Math.PI) / 180));
+      bounds = L.latLngBounds([area.lat - dLat, area.lon - dLon], [area.lat + dLat, area.lon + dLon]);
+    } else if (boundary) {
+      bounds = L.geoJSON(boundary).getBounds();
+    } else {
+      map.flyTo([area.lat, area.lon], 11, { duration: 0.5 });
+      return;
+    }
+    if (bounds.isValid()) map.flyToBounds(bounds, { padding: [16, 16], duration: 0.5 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, map]);
+  return null;
 }

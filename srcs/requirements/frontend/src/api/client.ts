@@ -1,3 +1,4 @@
+import { CIRCONSCRIPTION } from "../lib/circonscription";
 import { queryClient } from "./queryClient";
 
 export class ApiError extends Error {
@@ -32,7 +33,8 @@ function getCookie(name: string): string | null {
 type Options = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string | number> };
 
 export async function api<T>(path: string, { method = "GET", body, query }: Options = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  // The constituency of the page's URL (/circo<number>/): the server works in that one.
+  const headers: Record<string, string> = { Accept: "application/json", "X-Circonscription": String(CIRCONSCRIPTION) };
   const isForm = body instanceof FormData;
   if (method !== "GET") {
     if (!isForm) headers["Content-Type"] = "application/json";

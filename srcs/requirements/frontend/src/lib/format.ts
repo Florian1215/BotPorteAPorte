@@ -34,3 +34,19 @@ export function lastDay(iso: string) {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 }
+
+/** Lower case, without accents: "Zürich" matches "zurich" (searches). */
+export const fold = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+/** Every word of `query` is in `text` (accents and case ignored). */
+export const matchesQuery = (text: string, query: string) => {
+  const haystack = fold(text);
+  return fold(query)
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+};

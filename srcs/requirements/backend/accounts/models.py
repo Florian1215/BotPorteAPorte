@@ -67,6 +67,57 @@ class VoterList(models.Model):
         return self.name
 
 
+class Circonscription(models.Model):
+    """A constituency of the French living abroad (e.g. the 7th: Germany and Central / Eastern Europe).
+
+    Every organization (groupe d'action) belongs to one. `countries` lists the ISO codes of its countries: a new
+    organization gets the constituency of its city's country by default.
+    """
+
+    number = models.PositiveSmallIntegerField("numéro", unique=True)
+    name = models.CharField("nom", max_length=128, blank=True, default="")
+    countries = models.JSONField("pays", default=list, blank=True, help_text="Codes pays ISO 3166-1 alpha-2.")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["number"]
+        verbose_name = "circonscription"
+
+    def __str__(self) -> str:
+        return self.label
+
+    @property
+    def label(self) -> str:
+        """"7e circonscription", "1re circonscription"."""
+        return f"{self.number}{'re' if self.number == 1 else 'e'} circonscription"
+
+    # Every page of the site is under /circo<number>/ (default /circo7/): the frontend sends that number with
+    # each API call. It is the constituency an organization is created in, the one the login page lists, and the
+    # one the admin lists show.
+    DEFAULT_NUMBER = 7
+    HEADER = "HTTP_X_CIRCONSCRIPTION"
+
+    @classmethod
+    def from_request(cls, request) -> "Circonscription | None":
+        """The constituency of the page the request comes from (its /circo<number>/ URL), else the 7th; for a circo
+        admin, always theirs."""
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated and user.is_circo_admin:
+            return user.organization.circonscription  # circo admins never leave theirs, whatever the URL
+        raw = str(request.META.get(cls.HEADER, "")).strip()
+        number = int(raw) if raw.isdigit() else cls.DEFAULT_NUMBER
+        return (
+            cls.objects.filter(number=number).first()
+            or cls.objects.filter(number=cls.DEFAULT_NUMBER).first()
+            or cls.objects.order_by("number").first()
+        )
+
+    @classmethod
+    def for_country(cls, country_code: str) -> "Circonscription | None":
+        code = (country_code or "").upper()
+        return next((c for c in cls.objects.all() if code in c.countries), None)
+
+
 class Organization(models.Model):
     """A local unit (groupe d'action) running its own canvassing: its areas, tours and members.
 
@@ -81,6 +132,10 @@ class Organization(models.Model):
     city_lon = models.FloatField(null=True, blank=True)
     country_code = models.CharField(
         "pays", max_length=2, default="DE", help_text="Code pays ISO 3166-1 alpha-2 (déduit de la ville)."
+    )
+    # Constituency of the French abroad the organization canvasses for.
+    circonscription = models.ForeignKey(
+        Circonscription, on_delete=models.PROTECT, related_name="organizations", verbose_name="circonscription"
     )
     # Voter list the organization canvasses (chosen by a site admin), and how far from its city.
     voter_list = models.ForeignKey(
@@ -122,6 +177,14 @@ class Organization(models.Model):
     def __str__(self) -> str:
         return self.name
 
+    def save(self, *args, **kwargs):
+        # Not chosen: the constituency of the city's country, else the first one.
+        if self.circonscription_id is None:
+            default = Circonscription.for_country(self.country_code) or Circonscription.objects.first()
+            if default is not None:
+                self.circonscription = default
+        super().save(*args, **kwargs)
+
     @property
     def logo_url(self) -> str | None:
         if not self.logo_updated_at:
@@ -132,8 +195,11 @@ class Organization(models.Model):
 class Role(models.TextChoices):
     MILITANT = "militant", "Militant·e"
     EXPERIENCED = "experienced", "Militant·e aguerri·e"
-    MANAGER = "manager", "Responsable d'organisation"
-    ADMIN = "admin", "Administrateur·rice du site"
+    MANAGER = "manager", "Responsable GA"
+    # The whole administration panel, but only for the constituency of their organization (no Django admin,
+    # no switching to another constituency, no change of the site-wide election). Given in the admin panel only.
+    CIRCO_ADMIN = "circo_admin", "Admin de la circo"
+    ADMIN = "admin", "Admin du site"
 
 
 class NavigationApp(models.TextChoices):
@@ -148,7 +214,7 @@ class RouteDisplay(models.TextChoices):
     STRAIGHT = "straight", "Lignes droites"
 
 
-ROLE_RANK = {Role.MILITANT: 0, Role.EXPERIENCED: 1, Role.MANAGER: 2, Role.ADMIN: 3}
+ROLE_RANK = {Role.MILITANT: 0, Role.EXPERIENCED: 1, Role.MANAGER: 2, Role.CIRCO_ADMIN: 3, Role.ADMIN: 4}
 
 
 def normalize_email(email: str) -> str:
@@ -249,6 +315,34 @@ class User(AbstractUser):
         return self.is_superuser or self.role == Role.ADMIN
 
     @property
+    def is_circo_admin(self) -> bool:
+        """Administers the constituency of their organization (and only that one)."""
+        return not self.is_site_admin and self.role == Role.CIRCO_ADMIN and self.organization_id is not None
+
+    @property
+    def is_administrator(self) -> bool:
+        """Has the administration panel: site admins (every constituency) and circo admins (theirs)."""
+        return self.is_site_admin or self.is_circo_admin
+
+    @property
+    def administered_circonscription_id(self) -> int | None:
+        """Circo admins: the only constituency they administer (None for anyone else)."""
+        return self.organization.circonscription_id if self.is_circo_admin else None
+
+    def administers(self, organization: "Organization | None") -> bool:
+        """May administer `organization`: site admins any, circo admins those of their constituency."""
+        if self.is_site_admin:
+            return True
+        return bool(self.is_circo_admin and organization is not None and organization.circonscription_id == self.administered_circonscription_id)
+
+    def administers_user(self, other: "User") -> bool:
+        """May administer the account `other` (admin panel): site admins anyone; circo admins the members of the
+        organizations of their constituency, never a site admin."""
+        if self.is_site_admin:
+            return True
+        return self.administers(other.organization) and not other.is_site_admin
+
+    @property
     def effective_role(self) -> str:
         return Role.ADMIN if self.is_site_admin else self.role
 
@@ -317,11 +411,20 @@ class User(AbstractUser):
             return 0
         return Visit.objects.filter(user__isnull=True, telegram_user_id=self.telegram_id).update(user=self)
 
+    def can_give_role(self, role: str) -> bool:
+        """Site admins give any role; the others only the roles below their own (a circo admin: up to Responsable
+        GA, a Responsable GA: up to Militant·e aguerri·e, a Militant·e aguerri·e: Militant·e)."""
+        return self.is_site_admin or ROLE_RANK[Role(role)] < ROLE_RANK[Role(self.effective_role)]
+
     def can_manage_member(self, other: "User") -> bool:
-        """Change role / suspend `other` (never oneself, never someone of a higher rank)."""
+        """Change role / suspend `other` (never oneself; except for site admins, only someone of a lower rank)."""
         if other.pk == self.pk or not self.is_active_member:
             return False
         if self.is_site_admin:
+            return True
+        if ROLE_RANK[Role(other.effective_role)] >= ROLE_RANK[Role(self.effective_role)]:
+            return False
+        if self.administers_user(other):
             return True
         return (
             self.has_role(Role.MANAGER)
@@ -332,7 +435,7 @@ class User(AbstractUser):
     def can_validate_member(self, other: "User") -> bool:
         if other.pk == self.pk or not self.is_active_member:
             return False
-        if self.is_site_admin:
+        if self.is_site_admin or self.administers_user(other):
             return True
         return self.has_role(Role.EXPERIENCED) and other.organization_id == self.organization_id
 

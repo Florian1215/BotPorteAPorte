@@ -23,7 +23,7 @@ from .emails import (
     send_sign_up_request,
     send_temporary_access,
 )
-from .models import LoginCode, Organization, TemporaryAccess, User, normalize_email
+from .models import Circonscription, LoginCode, Organization, TemporaryAccess, User, normalize_email
 from .serializers import (
     EmailChangeCodeSerializer,
     EmailChangeRequestSerializer,
@@ -49,8 +49,8 @@ def login_refusal(email: str, organization: Organization | None) -> str | None:
     user = User.objects.filter(email=email).first()
     if user is not None and not user.is_active:
         return "Ce compte est désactivé."
-    if user is not None and user.is_site_admin:
-        return None
+    if user is not None and (user.is_site_admin or (user.is_circo_admin and user.administers(organization))):
+        return None  # administrators log into any organization they administer
     if organization is None:
         return "Choisis ton organisation."
     if user is not None and user.organization_id and user.organization_id != organization.id:
@@ -70,8 +70,9 @@ def complete_login(request, login_code: LoginCode) -> Response:
     if user is None:
         user = User.objects.create_user(email, organization=organization, is_approved=False)
         new_sign_up = True
-    elif user.is_site_admin:
-        # Site admins can work in any organization: the one picked at login becomes their current one.
+    elif user.is_site_admin or (user.is_circo_admin and user.administers(organization)):
+        # Site admins can work in any organization (circo admins in those of their constituency): the one picked
+        # at login becomes their current one.
         if organization and user.organization_id != organization.id:
             user.organization = organization
             user.save(update_fields=["organization"])
@@ -279,7 +280,11 @@ class OrganizationListView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        return Response(OrganizationSerializer(Organization.objects.all(), many=True).data)
+        # The organizations of the constituency of the page (/circo<number>/).
+        organizations = Organization.objects.select_related("circonscription").filter(
+            circonscription=Circonscription.from_request(request)
+        )
+        return Response(OrganizationSerializer(organizations, many=True).data)
 
 
 class OrganizationLogoView(APIView):

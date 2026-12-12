@@ -1220,6 +1220,13 @@ class LeaderboardElectionTests(TestCase):
         doors = {r["id"]: r["doors"] for r in rows}
         self.assertEqual((doors[berlin.id], doors[vienna.id]), (1, 1))
 
+        # The members of a GA count its admins too.
+        from accounts.models import Role
+
+        User.objects.create_user(email="admin-ber@demo.test", organization=berlin, role=Role.ADMIN, is_approved=True)
+        rows = client.get("/api/stats/leaderboard/", {"scope": "organizations"}).json()["rows"]
+        self.assertEqual(next(r["members"] for r in rows if r["id"] == berlin.id), 2)
+
 
 
 class SocialIndicatorUploadTests(TestCase):

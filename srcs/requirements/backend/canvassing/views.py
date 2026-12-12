@@ -702,8 +702,12 @@ class LeaderboardView(CanvasserView):
                     address_id__in=organization_addresses(o, Address.all_objects.all()).values("id")
                 ).count()
             orgs.sort(key=lambda o: (-o.doors, o.name))
+            # Every approved member of the organization, its admins included (the person ranking leaves them out).
             members = dict(
-                organization_members_all().values_list("organization_id").annotate(n=Count("id")).order_by()
+                User.objects.filter(organization__isnull=False, is_active=True, is_approved=True)
+                .values_list("organization_id")
+                .annotate(n=Count("id"))
+                .order_by()
             )
             rows = with_ranks(
                 [

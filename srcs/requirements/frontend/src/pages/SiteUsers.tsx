@@ -1,21 +1,21 @@
 import { CalendarClock, MapPinned, Plus, Search, Trash2, Users } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Circle } from "react-leaflet";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import { useApi } from "../api/query";
 import type { CityFields, SiteUser, TemporaryAccess, ZoneVoterList } from "../api/types";
 import CityPicker from "../components/CityPicker";
 import { FitBounds, MapLayers, MiniMap } from "../components/map";
-import { Alert, Button, Card, DateInput, EmptyState, Field, Loading, SearchBar, Sheet, Spinner, StepSlider } from "../components/ui";
+import { Alert, Button, DateInput, EmptyState, Field, Loading, SearchBar, Spinner, StepSlider } from "../components/ui";
 import { period, todayIso } from "../lib/format";
 import { useAuth } from "../context/AuthContext";
 import { AdminSection } from "./Admin";
 import { Modal } from "../components/Modal";
 import { OrgLogo } from "../components/organization";
 import { nextSort, SortHeader, type Sort } from "../components/sort";
-import { AddMember, effectiveRole, RoleBadge, RoleMenu, UserIdentity } from "./Members";
+import { AddMember, effectiveRole, RoleMenu, UserIdentity } from "./Members";
 
 const fr = (n: number) => n.toLocaleString("fr");
 // Header cells stay at the top of the page while scrolling, with their line under them (like the tours table).
@@ -114,7 +114,8 @@ export default function SiteUsers() {
             onAdded={(access) => {
               const user = adding;
               setAdding(null);
-              setNotice(`${displayName(user)} : accès à ${access.place} ${period(access)}.`);
+              // period() may end with an abbreviation's dot ("le 12 déc."): no second one.
+              setNotice(`${displayName(user)} : accès à ${access.place} ${period(access)}`.replace(/\.?$/, "."));
               setData(
                 (d) => d && { ...d, users: d.users.map((x) => (x.id === user.id ? { ...x, n_accesses: (x.n_accesses ?? 0) + 1 } : x)) },
               );
@@ -341,156 +342,6 @@ function AccessRows({ userId, onCountChange }: { userId: number; onCountChange: 
         );
       })}
     </>
-  );
-}
-
-/** One user (opened from a GA's members): who they are, and their temporary accesses, drawn on the map. */
-export function SiteUserDetail() {
-  const { id } = useParams();
-  const [user, setUser] = useState<SiteUser | null>(null);
-
-  return (
-    <Sheet title={user ? displayName(user) : "Utilisateur"} subtitle={user?.email} locate={false}>
-      {user && (
-        <Card className="flex items-center gap-3 p-3.5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-zinc-500">Organisation</p>
-            <p className="truncate font-semibold tracking-tight">{user.organization_name ?? "Aucune"}</p>
-          </div>
-          <RoleBadge role={user.role} />
-        </Card>
-      )}
-      <UserAccesses key={id} userId={Number(id)} onLoaded={setUser} showMap />
-    </Sheet>
-  );
-}
-
-/**
- * Temporary accesses of a user to zones elsewhere: list, remove, and "Ajouter" unfolds the form in place.
- * `showMap`: the zones are drawn on the map (in a sheet; the admin page covers the map).
- */
-function UserAccesses({
-  userId,
-  showMap = false,
-  onLoaded,
-  onCountChange,
-}: {
-  userId: number;
-  showMap?: boolean;
-  onLoaded?: (user: SiteUser) => void;
-  onCountChange?: (running: number) => void;
-}) {
-  const [data, setData] = useState<{ user: SiteUser; accesses: TemporaryAccess[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<number | null>(null);
-
-  useEffect(() => {
-    api<{ user: SiteUser; accesses: TemporaryAccess[] }>(`/manage/users/${userId}/`)
-      .then((r) => (setData(r), onLoaded?.(r.user)))
-      .catch((e) => setError(errorMessage(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
-
-  const update = (accesses: TemporaryAccess[]) => {
-    setData((d) => d && { ...d, accesses });
-    onCountChange?.(accesses.filter((a) => a.status !== "past").length);
-  };
-
-  const remove = async (access: TemporaryAccess) => {
-    if (!data) return;
-    setRemoving(access.id);
-    setError(null);
-    setNotice(null);
-    try {
-      await api(`/manage/temporary-accesses/${access.id}/`, { method: "DELETE" });
-      update(data.accesses.filter((a) => a.id !== access.id));
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setRemoving(null);
-    }
-  };
-
-  const user = data?.user;
-  const shown = data?.accesses.filter((a) => a.status !== "past") ?? [];
-
-  return (
-    <div className="space-y-3">
-      {error && <Alert>{error}</Alert>}
-      {notice && <Alert kind="success">{notice}</Alert>}
-      {!data && !error && <Loading />}
-
-      {/* The zones on the map (the one being created is drawn by the form). */}
-      {showMap && !adding && shown.length > 0 && <ZonesOnMap zones={shown} />}
-
-      {user && !user.is_approved && user.role !== "admin" && (
-        <Alert kind="warning">
-          {user.suspended_at ? "Compte suspendu" : "Compte pas encore validé"} : ses accès temporaires ne serviront qu'une fois son compte
-          actif.
-        </Alert>
-      )}
-
-      {data && (
-        <>
-          <div className="flex items-center gap-3 pt-3">
-            <p className="min-w-0 flex-1 text-sm font-semibold text-zinc-800">Accès temporaires</p>
-            {!adding && (
-              <Button size="sm" icon={Plus} onClick={() => (setAdding(true), setNotice(null))}>
-                Ajouter
-              </Button>
-            )}
-          </div>
-          {adding && (
-            <AccessForm
-              userId={userId}
-              showMap={showMap}
-              onCancel={() => setAdding(false)}
-              onAdded={(access) => {
-                setAdding(false);
-                setNotice(`Accès à ${access.place} ${period(access)}`);
-                update([access, ...data.accesses].sort((a, b) => b.starts_on.localeCompare(a.starts_on)));
-              }}
-            />
-          )}
-          {data.accesses.length === 0 && !adding && <p className="text-sm text-zinc-500">Aucun accès temporaire.</p>}
-          {data.accesses.map((access) => {
-            const status = STATUS_LABEL[access.status];
-            return (
-              <div
-                key={access.id}
-                className={`flex items-start gap-3 rounded-2xl bg-white p-3.5 ring-1 ring-zinc-950/[0.08] ${access.status === "past" ? "opacity-60" : ""}`}
-              >
-                <MapPinned className="mt-0.5 size-5 shrink-0 text-sky-700" />
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2">
-                    <span className="truncate font-semibold tracking-tight">
-                      {access.place} · {access.radius_km} km
-                    </span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${status.className}`}>{status.label}</span>
-                  </p>
-                  <p className="text-sm text-zinc-600 first-letter:uppercase">{period(access)}</p>
-                  {access.shared_by && <p className="truncate text-xs text-zinc-500">Partagé par {access.shared_by}</p>}
-                  {access.shares.length > 0 && (
-                    <p className="truncate text-xs text-zinc-500">Partagé avec {access.shares.map((share) => share.name).join(", ")}</p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  aria-label={`Supprimer l'accès à ${access.place}`}
-                  className="flex size-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-zinc-100 hover:text-red-600"
-                  disabled={removing !== null}
-                  onClick={() => remove(access)}
-                >
-                  {removing === access.id ? <Spinner className="size-4" /> : <Trash2 className="size-4" />}
-                </button>
-              </div>
-            );
-          })}
-        </>
-      )}
-    </div>
   );
 }
 

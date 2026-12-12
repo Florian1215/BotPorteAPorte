@@ -25,12 +25,18 @@ export default function AddressImport({
   voterList,
   plain = false,
   initialFile,
+  onPreview,
+  onClose,
 }: {
   voterList: number;
   /** No box around it. */
   plain?: boolean;
   /** A file already picked (« Importer » of the LECs' table): its dry run starts right away. */
   initialFile?: File | null;
+  /** The dry run of a file (e.g. to show its addresses on a map). */
+  onPreview?: (preview: ImportReport) => void;
+  /** « OK » on a list already imported closes the pop-up holding the import (else: back to the counts). */
+  onClose?: () => void;
 }) {
   const [counts, setCounts] = useState<AddressCounts | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -42,7 +48,9 @@ export default function AddressImport({
   const base = `/manage/voter-lists/${voterList}/addresses/`;
 
   const loadCounts = useCallback(() => {
-    api<AddressCounts>(base).then(setCounts).catch(() => setCounts(null));
+    api<AddressCounts>(base)
+      .then(setCounts)
+      .catch(() => setCounts(null));
   }, [base]);
   useEffect(loadCounts, [loadCounts]);
   useEffect(() => {
@@ -81,7 +89,9 @@ export default function AddressImport({
     setError(null);
     setBusy("preview");
     try {
-      setPreview(await send<ImportReport>(selected, true));
+      const report = await send<ImportReport>(selected, true);
+      setPreview(report);
+      onPreview?.(report);
     } catch (e) {
       setError(errorMessage(e));
       setFile(null);
@@ -120,12 +130,16 @@ export default function AddressImport({
   };
 
   const done = job?.status === "done" ? job.report : null;
+  // The same list as the one already imported: nobody new, moved, back or gone.
+  const unchanged = preview !== null && preview.existing > 0 && !preview.new && !preview.moved && !preview.reactivated && !preview.disabled;
 
   return (
     <Card className={`space-y-3 ${plain ? "rounded-none! bg-transparent! px-1 ring-0!" : "p-3.5"}`}>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-2xl font-semibold tracking-tight tabular-nums">{counts ? fr(counts.active) : <Spinner className="size-5 text-zinc-300" />}</p>
+          <p className="text-2xl font-semibold tracking-tight tabular-nums">
+            {counts ? fr(counts.active) : <Spinner className="size-5 text-zinc-300" />}
+          </p>
           <p className="text-xs text-zinc-500">
             adresses actives
             {counts && counts.disabled > 0 && ` · ${plural(counts.disabled, "désactivée", "désactivées")}`}
@@ -142,16 +156,30 @@ export default function AddressImport({
             e.target.value = "";
           }}
         />
-        {!preview && !running && (
-          <Button variant="secondary" size="sm" icon={Upload} loading={busy === "preview"} onClick={() => input.current?.click()}>
-            Importer la liste
-          </Button>
-        )}
+        {!preview &&
+          !running &&
+          (plain ? (
+            // Same as « Importer » in the LECs' table: light, no frame, grey background on hover.
+            <button
+              type="button"
+              title="Importer la liste du consulat"
+              disabled={busy === "preview"}
+              onClick={() => input.current?.click()}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 text-xs font-semibold text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 disabled:opacity-60"
+            >
+              {busy === "preview" ? <Spinner className="size-3.5" /> : <Upload className="size-3.5" />}
+              Importer
+            </button>
+          ) : (
+            <Button variant="secondary" size="sm" icon={Upload} loading={busy === "preview"} onClick={() => input.current?.click()}>
+              Importer la liste
+            </Button>
+          ))}
       </div>
 
       {error && <Alert>{error}</Alert>}
 
-      {running && job && <Progress job={job} />}
+      {running && job && <Progress job={job} plain={plain} />}
 
       {job?.status === "failed" && <Alert>L'import a échoué : {job.message}</Alert>}
 
@@ -163,19 +191,29 @@ export default function AddressImport({
             {done.moved ? ` (dont ${plural(done.moved, "déménagement", "déménagements")})` : ""},{" "}
             {plural(done.disabled ?? 0, "personne sortie de la liste", "personnes sorties de la liste")}.
           </p>
-          {(done.reactivated ?? 0) > 0 && <p className="mt-0.5">{plural(done.reactivated!, "personne réactivée", "personnes réactivées")}.</p>}
+          {(done.reactivated ?? 0) > 0 && (
+            <p className="mt-0.5">{plural(done.reactivated!, "personne réactivée", "personnes réactivées")}.</p>
+          )}
         </Alert>
       )}
-      {done && (done.not_geocoded ?? 0) > 0 && <NotGeocoded count={done.not_geocoded!} examples={done.not_geocoded_examples ?? []} warnings={done.geocoding_warnings ?? []} />}
+      {done && (done.not_geocoded ?? 0) > 0 && (
+        <NotGeocoded count={done.not_geocoded!} examples={done.not_geocoded_examples ?? []} warnings={done.geocoding_warnings ?? []} />
+      )}
 
       {preview && file && (
-        <div className="space-y-3 rounded-2xl bg-zinc-50 p-3 ring-1 ring-zinc-950/5">
+        <div className={`space-y-3 ${plain ? "" : "rounded-2xl bg-zinc-50 p-3 ring-1 ring-zinc-950/5"}`}>
           <p className="flex items-center gap-2 text-sm font-semibold">
             <FileSpreadsheet className="size-4 shrink-0 text-zinc-400" />
             <span className="truncate">{file.name}</span>
             <span className="shrink-0 font-normal text-zinc-400">· {plural(preview.total, "personne", "personnes")}</span>
           </p>
-          <div className="space-y-1.5">
+          {unchanged && (
+            <Alert kind="info">
+              <p className="font-semibold">LEC déjà importée</p>
+              <p className="mt-0.5">Ce fichier ne change rien : les {fr(preview.existing)} personnes sont déjà à jour.</p>
+            </Alert>
+          )}
+          <div className={`space-y-1.5 ${unchanged ? "hidden" : ""}`}>
             <Line icon={MapPinPlus} tone="text-emerald-600" value={preview.new} label="nouvelles personnes" />
             <Line
               icon={MapPinCheck}
@@ -185,12 +223,24 @@ export default function AddressImport({
               hint={preview.reactivated ? `dont ${fr(preview.reactivated)} réactivées` : undefined}
             />
             <Line icon={Truck} tone="text-violet-600" value={preview.moved} label="ont déménagé" hint="nouvelle adresse" />
-            <Line icon={Archive} tone="text-amber-600" value={preview.disabled} label="ne sont plus sur la liste" hint="seront désactivées" />
+            <Line
+              icon={Archive}
+              tone="text-amber-600"
+              value={preview.disabled}
+              label="ne sont plus sur la liste"
+              hint="seront désactivées"
+            />
           </div>
+          {(preview.unlocated ?? 0) > 0 && (
+            <p className="flex items-center gap-1.5 text-xs text-zinc-500">
+              <MapPinOff className="size-3.5 shrink-0" />
+              {plural(preview.unlocated!, "adresse introuvable", "adresses introuvables")}, non importée{preview.unlocated! > 1 ? "s" : ""}
+            </p>
+          )}
           {preview.to_geocode > 0 && (
             <Alert kind="info">
-              {plural(preview.to_geocode, "adresse à localiser", "adresses à localiser")} sur la carte : {duration(preview.to_geocode)}. L'import
-              continue en arrière-plan, tu peux quitter la page.
+              {plural(preview.to_geocode, "adresse à localiser", "adresses à localiser")} sur la carte : {duration(preview.to_geocode)}.
+              L'import continue en arrière-plan, tu peux quitter la page.
             </Alert>
           )}
           {preview.invalid > 0 && (
@@ -209,25 +259,31 @@ export default function AddressImport({
               Plus de la moitié des adresses actuelles seraient désactivées. Vérifie que c'est bien la liste complète.
             </Alert>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="secondary" size="sm" onClick={cancel} disabled={busy !== null}>
-              Annuler
+          {unchanged ? (
+            <Button variant="secondary" size="sm" className="w-full" onClick={onClose ?? cancel}>
+              OK
             </Button>
-            <Button size="sm" icon={CircleCheck} loading={busy === "import"} onClick={confirm}>
-              Importer
-            </Button>
-          </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="secondary" size="sm" onClick={cancel} disabled={busy !== null}>
+                Annuler
+              </Button>
+              <Button size="sm" icon={CircleCheck} loading={busy === "import"} onClick={confirm}>
+                Importer
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </Card>
   );
 }
 
-function Progress({ job }: { job: AddressImportJob }) {
+function Progress({ job, plain = false }: { job: AddressImportJob; plain?: boolean }) {
   const total = job.geocode_total;
   const pct = total ? Math.min(100, (100 * job.geocode_done) / total) : 0;
   return (
-    <div className="space-y-2 rounded-2xl bg-zinc-50 p-3 ring-1 ring-zinc-950/5">
+    <div className={`space-y-2 ${plain ? "" : "rounded-2xl bg-zinc-50 p-3 ring-1 ring-zinc-950/5"}`}>
       <p className="flex items-center gap-2 text-sm font-semibold">
         <Spinner className="size-4 text-brand-600" />
         Import en cours
@@ -253,8 +309,8 @@ function NotGeocoded({ count, examples, warnings }: { count: number; examples: s
     <Alert kind="warning">
       <p className="flex items-center gap-1.5">
         <MapPinOff className="size-4 shrink-0" />
-        {plural(count, "adresse n'a pas pu être localisée", "adresses n'ont pas pu être localisées")} (pas de numéro de rue, adresse inconnue de la carte…) :
-        ces personnes ne sont pas sur la carte.
+        {plural(count, "adresse n'a pas pu être localisée", "adresses n'ont pas pu être localisées")} (pas de numéro de rue, adresse
+        inconnue de la carte…) : ces personnes ne sont pas sur la carte.
       </p>
       {warnings.map((w) => (
         <p key={w} className="mt-1 text-xs font-semibold">

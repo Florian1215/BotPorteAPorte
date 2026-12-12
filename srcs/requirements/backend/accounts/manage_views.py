@@ -565,7 +565,7 @@ class VoterListImportView(APIView):
         dry_run = str(request.data.get("dry_run", "")).lower() in {"1", "true", "yes"}
         try:
             if dry_run:
-                return Response({**address_import.preview(voter_list, data, upload.name).as_dict(), "dry_run": True})
+                return Response({**address_import.preview_with_points(voter_list, data, upload.name), "dry_run": True})
             job = address_import.start_import(voter_list, request.user, data, upload.name)
         except address_import.ImportFileError as exc:
             raise ValidationError({"file": str(exc)}) from None

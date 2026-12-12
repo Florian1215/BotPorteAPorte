@@ -25,6 +25,7 @@ def outings(visits) -> list[dict]:
         .values_list(
             "id", "created_at", "result", "address__city", "telegram_user_id", "user_id", "user__first_name",
             "user__last_name", "user__email", "user__organization__code", "user__organization__name",
+            "election__name",
         )
     )
     groups: list[list[tuple]] = []
@@ -42,11 +43,12 @@ def outings(visits) -> list[dict]:
     result = []
     for group in groups:
         first, last = group[0], group[-1]
-        _, _, _, _, telegram_id, user_id, first_name, last_name, email, org_code, org_name = first
+        _, _, _, _, telegram_id, user_id, first_name, last_name, email, org_code, org_name, _ = first
         name = " ".join(filter(None, [first_name, last_name])) or email if user_id else f"Telegram {telegram_id}"
         counts = Counter(row[2] for row in group)
         results = {r.value: counts.get(r.value, 0) for r in VisitResult}
         cities = Counter(row[3] for row in group if row[3])
+        elections = Counter(row[11] for row in group if row[11])
         result.append(
             {
                 # Negative ids: not a web tour, it cannot be opened.
@@ -64,6 +66,7 @@ def outings(visits) -> list[dict]:
                 "success": sum(results[r.value] for r in SUCCESS_RESULTS),
                 "results": results,
                 "distance_m": None,
+                "election": elections.most_common(1)[0][0] if elections else None,
             }
         )
     result.sort(key=lambda r: r["started_at"], reverse=True)

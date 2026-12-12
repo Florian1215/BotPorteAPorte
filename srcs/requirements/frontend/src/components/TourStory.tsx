@@ -1,5 +1,6 @@
-import { Camera, Download, ImagePlus, RefreshCw, Share2 } from "lucide-react";
+import { Camera, Download, ImagePlus, Share2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { ResultValue, Tour, TourHistoryItem } from "../api/types";
@@ -29,6 +30,17 @@ export type StoryRecap = {
 };
 
 type Recap = StoryRecap & { election: string | null; logo: HTMLImageElement | null };
+
+/** What the person picks next to the preview. `mapOpacity`: 0 → 1. */
+export type StoryOptions = { stats: boolean; route: boolean; map: boolean; mapOpacity: number; cutout: boolean };
+
+/** Map at 40 % (60 % see-through); the people of the photo in front of the map and the line when found. */
+const DEFAULT_OPTIONS: StoryOptions = { stats: true, route: true, map: true, mapOpacity: 0.4, cutout: true };
+
+/** Where the doors are drawn (the map around them fills the whole story). */
+const MAP_BOX = { x: 90, y: 370, w: W - 180, h: 800 };
+/** Closest zoom (Web Mercator, in pixels of the whole world): a single door is not shown at the scale of a room. */
+const MAX_SCALE = 256 * 2 ** 17;
 
 const km = (meters: number | null) => (meters ? `${(meters / 1000).toLocaleString("fr", { maximumFractionDigits: 1 })} km` : null);
 const minutesLabel = (minutes: number | null) =>
@@ -79,25 +91,40 @@ export function recapOfOuting(tours: TourHistoryItem[]): StoryRecap {
 }
 
 /** The story: the photo (or a dark red background) and, over it, the recap of the tour, like a run's recap. */
-async function drawStory(recap: Recap, photo: HTMLImageElement | null): Promise<Blob> {
+async function drawStory(
+  recap: Recap,
+  photo: HTMLImageElement | null,
+  options: StoryOptions,
+  tileUrl: string | null,
+  people: HTMLCanvasElement | null,
+): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d")!;
 
   // Background: the photo, covering the whole story (cropped to fit), or a plain gradient.
-  if (photo) {
-    const scale = Math.max(W / photo.naturalWidth, H / photo.naturalHeight);
-    const w = photo.naturalWidth * scale;
-    const h = photo.naturalHeight * scale;
-    ctx.drawImage(photo, (W - w) / 2, (H - h) / 2, w, h);
-  } else {
+  const cover = (image: CanvasImageSource, width: number, height: number) => {
+    const scale = Math.max(W / width, H / height);
+    ctx.drawImage(image, (W - width * scale) / 2, (H - height * scale) / 2, width * scale, height * scale);
+  };
+  if (photo) cover(photo, photo.naturalWidth, photo.naturalHeight);
+  else {
     const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, "#7f1d1d");
     bg.addColorStop(1, "#18181b");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
   }
+  // The streets around the doors, see-through over the background.
+  const line = pathPoints(recap);
+  const view = line.length > 0 ? fitView(line, MAP_BOX) : null;
+  if (view && options.map && tileUrl) await drawTiles(ctx, view, tileUrl, options.mapOpacity);
+  // The way through the doors knocked (zoomed in: the whole space between the header and the figures).
+  if (view && options.route) drawPath(ctx, view, line, recap.doorsDone);
+  // The people of the photo, cut out, in front of the map and the line (the text stays on top).
+  if (photo && people && options.cutout) cover(people, people.width, people.height);
+
   // Darker at the top and the bottom, so the white text reads on any photo.
   const top = ctx.createLinearGradient(0, 0, 0, 420);
   top.addColorStop(0, "rgba(0,0,0,0.55)");
@@ -139,13 +166,8 @@ async function drawStory(recap: Recap, photo: HTMLImageElement | null): Promise<
     ctx.restore();
   }
 
-  // The route walked (planned) and the doors knocked.
-  let y = 1040;
-  if ((recap.route && recap.route.length > 1) || recap.doorsDone.length > 0) {
-    // Zoomed in: the whole space between the header and the figures (the dots keep their size).
-    drawMap(ctx, recap.route, recap.doorsDone, { x: 90, y: 370, w: W - 180, h: 800 });
-    y = 1240;
-  }
+  // Below the map; lower without the figures under it.
+  const y = (view ? 1240 : 1040) + (options.stats ? 0 : 190);
 
   // The big number, then the details.
   ctx.textAlign = "center";
@@ -154,13 +176,17 @@ async function drawStory(recap: Recap, photo: HTMLImageElement | null): Promise<
   ctx.font = `600 52px ${FONT}`;
   ctx.fillText(recap.doors > 1 ? "portes frappées" : "porte frappée", W / 2, y + 340);
 
-  const figures: [string, string][] = [
-    [String(recap.promises), recap.promises > 1 ? "promesses de vote" : "promesse de vote"],
-    [String(recap.conversations), recap.conversations > 1 ? "bonnes conversations" : "bonne conversation"],
-  ];
-  if (recap.duration) figures.push([recap.duration, "de tournée"]);
+  const figures: [string, string][] = !options.stats
+    ? []
+    : [
+        [String(recap.promises), recap.promises > 1 ? "promesses de vote" : "promesse de vote"],
+        [String(recap.conversations), recap.conversations > 1 ? "bonnes conversations" : "bonne conversation"],
+      ];
+  if (!options.stats) {
+    /* only the doors */
+  } else if (recap.duration) figures.push([recap.duration, "de tournée"]);
   else if (recap.distance) figures.push([recap.distance, "parcourus"]);
-  const column = (W - 160) / figures.length;
+  const column = (W - 160) / Math.max(1, figures.length);
   figures.forEach(([value, label], i) => {
     const x = 80 + column * i + column / 2;
     ctx.font = `800 84px ${FONT}`;
@@ -176,39 +202,99 @@ async function drawStory(recap: Recap, photo: HTMLImageElement | null): Promise<
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("image"))), "image/jpeg", 0.9));
 }
 
-/**
- * The way through the doors, in the order they were knocked: a smooth red line with
- * a soft glow, a small dot per door (its feedback's colour), the start in white and the last door bigger.
- * Without any door, the planned route. Fitted in `box`.
- */
-function drawMap(
-  ctx: CanvasRenderingContext2D,
-  route: [number, number][] | null,
-  doors: [number, number, ResultValue][],
-  box: { x: number; y: number; w: number; h: number },
-) {
-  const line: [number, number][] = doors.length > 0 ? doors.map(([lat, lon]) => [lat, lon]) : (route ?? []);
-  if (line.length === 0) return;
-  // Flat projection around the points (enough at this scale): longitude shrunk by the latitude.
-  const lat0 = line.reduce((n, [lat]) => n + lat, 0) / line.length;
-  const k = Math.cos((lat0 * Math.PI) / 180);
-  const projected = line.map(([lat, lon]) => [lon * k, -lat] as [number, number]);
+/** The line of the story: the doors in the order knocked, or the planned route when no door is known. */
+function pathPoints(recap: Recap): [number, number][] {
+  return recap.doorsDone.length > 0 ? recap.doorsDone.map(([lat, lon]) => [lat, lon]) : (recap.route ?? []);
+}
+
+/** Web Mercator, in fractions of the world (0 → 1): the projection of the map tiles. */
+const mercator = (lat: number, lon: number): [number, number] => {
+  const sin = Math.sin((lat * Math.PI) / 180);
+  return [(lon + 180) / 360, 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)];
+};
+
+type View = { scale: number; minX: number; minY: number; offX: number; offY: number };
+
+/** The points fitted in `box` (zoomed as much as they allow, up to MAX_SCALE). */
+function fitView(points: [number, number][], box: { x: number; y: number; w: number; h: number }): View {
+  const projected = points.map(([lat, lon]) => mercator(lat, lon));
   const minX = Math.min(...projected.map((p) => p[0]));
   const minY = Math.min(...projected.map((p) => p[1]));
-  const spanX = Math.max(...projected.map((p) => p[0])) - minX || 1e-9;
-  const spanY = Math.max(...projected.map((p) => p[1])) - minY || 1e-9;
-  const scale = Math.min(box.w / spanX, box.h / spanY);
-  const offX = box.x + (box.w - spanX * scale) / 2;
-  const offY = box.y + (box.h - spanY * scale) / 2;
-  const points = projected.map(([px, py]) => [offX + (px - minX) * scale, offY + (py - minY) * scale] as [number, number]);
+  const spanX = Math.max(...projected.map((p) => p[0])) - minX;
+  const spanY = Math.max(...projected.map((p) => p[1])) - minY;
+  const scale = Math.min(box.w / (spanX || 1e-12), box.h / (spanY || 1e-12), MAX_SCALE);
+  return { scale, minX, minY, offX: box.x + (box.w - spanX * scale) / 2, offY: box.y + (box.h - spanY * scale) / 2 };
+}
+
+const toCanvas = (view: View, [lat, lon]: [number, number]): [number, number] => {
+  const [mx, my] = mercator(lat, lon);
+  return [view.offX + (mx - view.minX) * view.scale, view.offY + (my - view.minY) * view.scale];
+};
+
+/** Tiles already downloaded (the story is redrawn at each change of the options). */
+const tileCache = new Map<string, Promise<HTMLImageElement | null>>();
+
+function loadTile(url: string): Promise<HTMLImageElement | null> {
+  let tile = tileCache.get(url);
+  if (!tile) {
+    tile = new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous"; // the canvas must stay exportable
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null); // a missing tile: a hole, the story is still made
+      img.src = url;
+    });
+    tileCache.set(url, tile);
+  }
+  return tile;
+}
+
+/** The map tiles covering the whole story, at `opacity`. */
+async function drawTiles(ctx: CanvasRenderingContext2D, view: View, template: string, opacity: number) {
+  const z = Math.max(0, Math.min(19, Math.round(Math.log2(view.scale / 256))));
+  const n = 2 ** z;
+  const size = view.scale / n; // a tile, in pixels of the story
+  const fromCanvas = (cx: number, cy: number) => [view.minX + (cx - view.offX) / view.scale, view.minY + (cy - view.offY) / view.scale];
+  const [left, top] = fromCanvas(0, 0);
+  const [right, bottom] = fromCanvas(W, H);
+  const jobs: Promise<void>[] = [];
+  const draws: (() => void)[] = [];
+  for (let tx = Math.max(0, Math.floor(left * n)); tx <= Math.min(n - 1, Math.floor(right * n)); tx++)
+    for (let ty = Math.max(0, Math.floor(top * n)); ty <= Math.min(n - 1, Math.floor(bottom * n)); ty++) {
+      const url = template
+        .replace("{z}", String(z))
+        .replace("{x}", String(tx))
+        .replace("{y}", String(ty))
+        .replace("{r}", "@2x")
+        .replace("{s}", "a");
+      const x = view.offX + (tx / n - view.minX) * view.scale;
+      const y = view.offY + (ty / n - view.minY) * view.scale;
+      jobs.push(
+        loadTile(url).then((img) => {
+          if (img) draws.push(() => ctx.drawImage(img, x, y, size + 0.5, size + 0.5)); // +0.5: no seams
+        }),
+      );
+    }
+  await Promise.all(jobs);
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  draws.forEach((draw) => draw());
+  ctx.restore();
+}
+
+/**
+ * The way through the doors, in the order they were knocked: a smooth red line with a soft glow, a small dot per
+ * door (its feedback's colour), the start in white and the last door bigger. Without any door, the planned route.
+ */
+function drawPath(ctx: CanvasRenderingContext2D, view: View, line: [number, number][], doors: [number, number, ResultValue][]) {
+  const points = line.map((p) => toCanvas(view, p));
   // Doors of the same building one after the other: one point of the line.
   const path = points.filter((p, i) => i === 0 || Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) > 2);
-
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   if (path.length > 1) {
-    // Soft glow, then the line itself, light → red along the way.
+    // Soft glow, then the line itself.
     ctx.shadowColor = "rgba(209,39,28,0.9)";
     ctx.shadowBlur = 28;
     ctx.strokeStyle = "rgba(255,255,255,0.18)";
@@ -328,6 +414,64 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   ctx.fillText(line, x, y + row * lineHeight);
 }
 
+const MEDIAPIPE_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm";
+/** Google's people segmentation (hair, face, body, clothes vs background): ~16 MB, downloaded once then cached. */
+const PEOPLE_MODEL =
+  "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+
+/**
+ * The people of the photo, cut out: the photo (at most 1600 px) with the background made transparent; null when
+ * nobody is found. Runs in the browser (the photo is never sent).
+ */
+async function cutOutPeople(photo: HTMLImageElement): Promise<HTMLCanvasElement | null> {
+  const { FilesetResolver, ImageSegmenter } = await import("@mediapipe/tasks-vision");
+  const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM);
+  const create = (delegate: "GPU" | "CPU") =>
+    ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: PEOPLE_MODEL, delegate },
+      runningMode: "IMAGE",
+      outputConfidenceMasks: true,
+      outputCategoryMask: false,
+    });
+  const segmenter = await create("GPU").catch(() => create("CPU"));
+
+  const k = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
+  const out = document.createElement("canvas");
+  out.width = Math.round(photo.naturalWidth * k);
+  out.height = Math.round(photo.naturalHeight * k);
+  const ctx = out.getContext("2d")!;
+  ctx.drawImage(photo, 0, 0, out.width, out.height);
+
+  const result = segmenter.segment(out);
+  const background = result.confidenceMasks?.[0];
+  if (!background) {
+    result.close();
+    segmenter.close();
+    return null;
+  }
+  const values = background.getAsFloat32Array();
+  const mask = document.createElement("canvas");
+  mask.width = background.width;
+  mask.height = background.height;
+  const pixels = new ImageData(mask.width, mask.height);
+  let person = 0;
+  values.forEach((bg, i) => {
+    // Sharper edges: a person from 65 % sure, nothing under 35 %.
+    const alpha = Math.min(1, Math.max(0, (1 - bg - 0.35) / 0.3));
+    person += alpha;
+    pixels.data[i * 4 + 3] = Math.round(alpha * 255);
+  });
+  result.close();
+  segmenter.close();
+  if (person < values.length * 0.01) return null; // nobody (under 1 % of the photo)
+  mask.getContext("2d")!.putImageData(pixels, 0, 0);
+
+  // Keep the photo where the mask is (scaled up smoothly, edges softened a little).
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.filter = "blur(1.5px)";
+  ctx.drawImage(mask, 0, 0, out.width, out.height);
+  return out;
+}
 
 function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -347,17 +491,25 @@ export default function TourStory({
   recap,
   tourIds,
   organization,
+  hint = false,
   onClose,
 }: {
   recap: StoryRecap;
   /** The tours shown: their doors (in the order knocked) and their election are asked to the server. */
   tourIds: number[];
   organization: { name: string; logo_url: string | null } | null;
+  /** Just after a tour: tell that the history shares several tours of the same outing in one story. */
+  hint?: boolean;
   onClose: () => void;
 }) {
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
   const [story, setStory] = useState<{ blob: Blob; url: string } | null>(null);
+  // Everything downloaded once (doors, election, logo, photo, tiles' address): the story is redrawn from it at each option.
+  const [inputs, setInputs] = useState<{ recap: Recap; photo: HTMLImageElement | null; tileUrl: string | null } | null>(null);
+  const [options, setOptions] = useState<StoryOptions>(DEFAULT_OPTIONS);
+  // The people cut out of the photo (in the background, after the first preview).
+  const [people, setPeople] = useState<{ photo: HTMLImageElement; canvas: HTMLCanvasElement | null } | "working" | "failed" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -369,29 +521,57 @@ export default function TourStory({
   );
 
   const make = async (file: File | null) => {
+    // Without a photo the map is the background itself: fully opaque (no opacity to set).
+    setOptions((o) => ({ ...o, mapOpacity: file ? DEFAULT_OPTIONS.mapOpacity : 1 }));
     setBusy(true);
     setError(null);
     try {
-      const blob = await drawStory(
-        {
-          ...recap,
-          // Without the server's answer the story is still made (the doors known here, no election).
-          ...(await api<{ points: [number, number, ResultValue][]; election: string | null }>("/tours/history/points/", {
-            query: { ids: tourIds.join(",") },
-          })
-            .then((r) => ({ doorsDone: r.points.length ? r.points : recap.doorsDone, election: r.election }))
-            .catch(() => ({ doorsDone: recap.doorsDone, election: null }))),
-          logo: await loadLogo(organization?.logo_url ?? null),
-        },
-        file ? await loadImage(file) : null,
-      );
-      setStory({ blob, url: URL.createObjectURL(blob) });
+      const [server, logo, photo, tileUrl] = await Promise.all([
+        // Without the server's answer the story is still made (the doors known here, no election).
+        api<{ points: [number, number, ResultValue][]; election: string | null }>("/tours/history/points/", {
+          query: { ids: tourIds.join(",") },
+        })
+          .then((r) => ({ doorsDone: r.points.length ? r.points : recap.doorsDone, election: r.election }))
+          .catch(() => ({ doorsDone: recap.doorsDone, election: null })),
+        loadLogo(organization?.logo_url ?? null),
+        file ? loadImage(file) : Promise.resolve(null),
+        api<{ map: { tile_url: string } }>("/config/")
+          .then((c) => c.map.tile_url)
+          .catch(() => "https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+      ]);
+      setInputs({ recap: { ...recap, ...server, logo }, photo, tileUrl });
+      setPeople(photo ? "working" : null);
+      if (photo)
+        cutOutPeople(photo)
+          .then((canvas) => setPeople((current) => (current === "working" ? { photo, canvas } : current)))
+          .catch((e) => {
+            console.warn("Cut-out failed", e);
+            setPeople((current) => (current === "working" ? "failed" : current));
+          });
     } catch (e) {
       setError(e instanceof Error ? e.message : "L'image n'a pas pu être créée.");
-    } finally {
       setBusy(false);
     }
   };
+
+  // Drawn again at each change of the options (a short pause while the slider moves).
+  useEffect(() => {
+    if (!inputs) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const cutout = people && typeof people === "object" && people.photo === inputs.photo ? people.canvas : null;
+      drawStory(inputs.recap, inputs.photo, options, inputs.tileUrl, cutout)
+        .then((blob) => {
+          if (!cancelled) setStory({ blob, url: URL.createObjectURL(blob) });
+        })
+        .catch((e) => !cancelled && setError(e instanceof Error ? e.message : "L'image n'a pas pu être créée."))
+        .finally(() => !cancelled && setBusy(false));
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [inputs, options, people]);
 
   const file = () => new File([story!.blob], "tournee.jpg", { type: "image/jpeg" });
   const canShare = typeof navigator !== "undefined" && !!navigator.canShare && story !== null && navigator.canShare({ files: [file()] });
@@ -420,41 +600,81 @@ export default function TourStory({
   );
 
   return (
-    <Modal title="Partager ta tournée" divider={false} onClose={onClose}>
+    <Modal
+      title="Partager ta tournée"
+      divider={false}
+      fit
+      onBack={
+        story || busy
+          ? () => {
+              setInputs(null);
+              setPeople(null);
+              setStory(null);
+              setBusy(false);
+            }
+          : undefined
+      }
+      onClose={onClose}
+    >
       {picker(camera, true)}
       {picker(gallery, false)}
       <div className="space-y-3">
         {error && <p className="text-sm text-red-600">{error}</p>}
         {busy && (
-          <div className="flex aspect-[9/16] max-h-[55dvh] w-full items-center justify-center rounded-2xl bg-zinc-100">
+          <div className="mx-auto flex aspect-[9/16] h-[60dvh] items-center justify-center rounded-2xl bg-zinc-100">
             <Spinner className="size-6" />
           </div>
         )}
         {!busy && story && (
-          <>
-            <img src={story.url} alt="Story de la tournée" className="mx-auto max-h-[55dvh] rounded-2xl shadow-lg" />
-            <div className="grid grid-cols-2 gap-2">
-              {canShare ? (
-                <Button icon={Share2} onClick={share}>
-                  Partager
-                </Button>
-              ) : (
-                <a
-                  href={story.url}
-                  download="tournee.jpg"
-                  className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-600 text-sm font-semibold text-white hover:bg-brand-700"
-                >
-                  <Download className="size-4" /> Enregistrer
-                </a>
-              )}
-              <Button variant="secondary" icon={RefreshCw} onClick={() => setStory(null)}>
-                Autre photo
-              </Button>
+          <div className="flex flex-col gap-4 sm:flex-row">
+            <StorySettings
+              options={options}
+              onChange={setOptions}
+              people={
+                inputs?.photo
+                  ? people === "working"
+                    ? "Détourage en cours…"
+                    : people === "failed"
+                      ? "Détourage impossible sur cet appareil."
+                      : people && !people.canvas
+                        ? "Aucune personne trouvée sur la photo."
+                        : ""
+                  : null
+              }
+            />
+            <div className="space-y-3">
+              <img src={story.url} alt="Story de la tournée" className="mx-auto h-[60dvh] w-auto max-w-full rounded-2xl shadow-lg" />
+              <div className="flex justify-center">
+                {canShare ? (
+                  <Button icon={Share2} onClick={share} className="px-8">
+                    Partager
+                  </Button>
+                ) : (
+                  <a
+                    href={story.url}
+                    download="tournee.jpg"
+                    className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-600 px-8 text-sm font-semibold text-white hover:bg-brand-700"
+                  >
+                    <Download className="size-4" /> Enregistrer
+                  </a>
+                )}
+              </div>
             </div>
-          </>
+          </div>
         )}
         {!busy && !story && (
-          <>
+          // As wide as the two buttons (the pop-up fits its content).
+          <div className="space-y-3 sm:w-80">
+            {hint && (
+              <p className="-mt-2 mb-5 text-[11px] leading-relaxed text-zinc-400">
+                Tu enchaînes plusieurs tournées ?<br />
+                Dans{" "}
+                <Link to="/history" onClick={onClose} className="font-semibold text-zinc-600 underline underline-offset-2">
+                  Historique
+                </Link>
+                , tu peux partager toutes celles d'une même sortie en une seule story.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -478,9 +698,72 @@ export default function TourStory({
             >
               Sans photo
             </button>
-          </>
+          </div>
         )}
       </div>
     </Modal>
+  );
+}
+
+/** The options next to the preview: what the story shows. `people`: null without a photo, else the cut-out's state. */
+function StorySettings({
+  options,
+  onChange,
+  people,
+}: {
+  options: StoryOptions;
+  onChange: (options: StoryOptions) => void;
+  people: string | null;
+}) {
+  const toggle = (key: "stats" | "route" | "map" | "cutout", label: string, note?: string) => (
+    <div className="py-2.5">
+      <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-medium text-zinc-800">
+        {label}
+        <Switch checked={options[key]} onChange={(checked) => onChange({ ...options, [key]: checked })} />
+      </label>
+      {note && <p className="mt-1 text-xs text-zinc-500">{note}</p>}
+    </div>
+  );
+  return (
+    <div className="shrink-0 divide-y divide-zinc-100 px-3 sm:w-48">
+      {toggle("stats", "Statistiques")}
+      {toggle("route", "Tracé")}
+      <div>
+        {toggle("map", "Carte")}
+        {options.map && people !== null && (
+          <label className="block pb-2.5 text-xs text-zinc-500">
+            <span className="flex justify-between">
+              Opacité <span className="tabular-nums">{Math.round(options.mapOpacity * 100)} %</span>
+            </span>
+            <input
+              type="range"
+              min={5}
+              max={100}
+              step={5}
+              value={Math.round(options.mapOpacity * 100)}
+              onChange={(e) => onChange({ ...options, mapOpacity: Number(e.target.value) / 100 })}
+              className="mt-1 w-full accent-brand-600"
+            />
+          </label>
+        )}
+      </div>
+      {people !== null && toggle("cutout", "Personnes devant", people || undefined)}
+    </div>
+  );
+}
+
+function Switch({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative h-5 w-8 shrink-0 rounded-full transition-colors ${checked ? "bg-brand-600" : "bg-zinc-300"}`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-3" : ""}`}
+      />
+    </button>
   );
 }

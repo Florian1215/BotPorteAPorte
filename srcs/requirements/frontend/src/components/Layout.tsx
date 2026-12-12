@@ -1,4 +1,17 @@
-import { Building2, ChevronRight, History, House, LandPlot, LogOut, type LucideIcon, Menu, ShieldCheck, Trophy, Users, X } from "lucide-react";
+import {
+  Building2,
+  ChevronRight,
+  History,
+  House,
+  LandPlot,
+  type LucideIcon,
+  Menu,
+  Settings,
+  ShieldCheck,
+  Trophy,
+  Users,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
@@ -12,6 +25,7 @@ import { ROLE_LABEL } from "../lib/constants";
 import { MapLayers, UserPosition } from "./map";
 import { OrgLogo } from "./organization";
 import { FloatingButton } from "./ui";
+import { initialsOf } from "../lib/initials";
 
 type MenuItem = { to: string; icon: LucideIcon; label: string; badge?: number; external?: boolean };
 
@@ -37,9 +51,10 @@ export default function Layout() {
 
   // Map background: the device position when available (pages fly to it), otherwise the organization's city.
   const { map } = useMapUI();
-  const city = user?.organization?.city_lat != null && user.organization.city_lon != null
-    ? ([user.organization.city_lat, user.organization.city_lon] as [number, number])
-    : null;
+  const city =
+    user?.organization?.city_lat != null && user.organization.city_lon != null
+      ? ([user.organization.city_lat, user.organization.city_lon] as [number, number])
+      : null;
   const cityKey = city?.join(",");
   const shownCity = useRef<string | null>(null);
   useEffect(() => {
@@ -98,15 +113,18 @@ function Drawer({ onClose, pending }: { onClose: () => void; pending: number }) 
       <nav className="flex h-full w-[19rem] max-w-[85vw] animate-[slide-in_.22s_cubic-bezier(.2,.8,.2,1)] flex-col bg-white shadow-2xl">
         <NavContent pending={pending} onClose={onClose} />
       </nav>
-      <button className="flex-1 animate-[fade-in_.2s_ease-out] bg-zinc-950/40 backdrop-blur-[2px]" aria-label="Fermer le menu" onClick={onClose} />
+      <button
+        className="flex-1 animate-[fade-in_.2s_ease-out] bg-zinc-950/40 backdrop-blur-[2px]"
+        aria-label="Fermer le menu"
+        onClick={onClose}
+      />
     </div>
   );
 }
 
 /** Menu content: in the mobile drawer (with a close button) or the permanent side menu of large screens. */
 function NavContent({ pending, onClose }: { pending: number; onClose?: () => void }) {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { user } = useAuth();
   const { pathname } = useLocation();
 
   const management = [
@@ -116,53 +134,65 @@ function NavContent({ pending, onClose }: { pending: number; onClose?: () => voi
     user?.is_administrator && { to: "/administration", icon: ShieldCheck, label: "Administration" },
   ].filter(Boolean) as MenuItem[];
   const items = user?.can_canvass ? MENU : [];
-  const initials = (user?.first_name || user?.email || "?").trim().charAt(0).toUpperCase();
+  const initials = user ? initialsOf(user, user.email) : "?";
 
   return (
     <>
-        <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
-          <div className="flex items-center justify-between">
-            <OrgLogo organization={user?.organization ?? null} className="size-11 text-lg" />
-            {onClose && (
-              <button onClick={onClose} aria-label="Fermer le menu" className="flex size-10 items-center justify-center rounded-full text-zinc-500 active:bg-zinc-100">
-                <X className="size-5" />
-              </button>
+      <div className="px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+        <div className="flex items-center justify-between">
+          <OrgLogo organization={user?.organization ?? null} className="size-11 text-lg" />
+          {onClose && (
+            <button
+              onClick={onClose}
+              aria-label="Fermer le menu"
+              className="flex size-10 items-center justify-center rounded-full text-zinc-500 active:bg-zinc-100"
+            >
+              <X className="size-5" />
+            </button>
+          )}
+        </div>
+        <p className="mt-3 truncate text-[15px] font-semibold tracking-tight">{user?.organization?.name ?? "Aucune organisation"}</p>
+      </div>
+
+      <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
+        {items.map((item) => (
+          <MenuLink key={item.to} item={item} active={pathname === item.to} onClick={onClose} />
+        ))}
+        {management.length > 0 && <li className="px-3 pt-5 pb-1.5 text-xs font-semibold text-zinc-400">Gestion</li>}
+        {management.map((item) => (
+          <MenuLink
+            key={item.to + item.label}
+            item={item}
+            active={pathname === item.to || (item.to === "/administration" && pathname.startsWith("/administration/"))}
+            onClick={onClose}
+          />
+        ))}
+      </ul>
+
+      {/* The whole bottom of the menu is the link: the hover fills it, edge to edge. */}
+      <div className="border-t border-zinc-950/5">
+        {/* My account, at the bottom above « Déconnexion »: no box, a grey avatar (as in the member lists), the role as a small tag, a gear that turns on hover. */}
+        <Link
+          to="/account"
+          onClick={onClose}
+          className="group flex items-center gap-3 px-4.5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] transition hover:bg-zinc-50 active:bg-zinc-100"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
+            {initials}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-zinc-900">
+              {[user?.first_name, user?.last_name].filter(Boolean).join(" ") || user?.email}
+            </p>
+            {user && (
+              <span className="mt-0.5 inline-block rounded-md bg-zinc-100 px-1.5 py-px text-[11px] font-semibold text-zinc-600">
+                {ROLE_LABEL[user.role]}
+              </span>
             )}
           </div>
-          <p className="mt-3 truncate text-[15px] font-semibold tracking-tight">{user?.organization?.name ?? "Aucune organisation"}</p>
-          <Link to="/account" onClick={onClose} className="mt-3 flex items-center gap-3 rounded-2xl bg-zinc-50 p-2.5 ring-1 ring-zinc-950/5 hover:bg-zinc-100 active:bg-zinc-100">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-sm font-semibold text-white">{initials}</span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{[user?.first_name, user?.last_name].filter(Boolean).join(" ") || user?.email}</p>
-              {user && (
-                <p className="truncate text-xs text-zinc-500">
-                  {ROLE_LABEL[user.role]} · {user.email}
-                </p>
-              )}
-            </div>
-            <ChevronRight className="size-4 shrink-0 text-zinc-300" />
-          </Link>
-        </div>
-
-        <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2">
-          {items.map((item) => (
-            <MenuLink key={item.to} item={item} active={pathname === item.to} onClick={onClose} />
-          ))}
-          {management.length > 0 && <li className="px-3 pt-5 pb-1.5 text-xs font-semibold text-zinc-400">Gestion</li>}
-          {management.map((item) => (
-            <MenuLink key={item.to + item.label} item={item} active={pathname === item.to || (item.to === "/administration" && pathname.startsWith("/administration/"))} onClick={onClose} />
-          ))}
-        </ul>
-
-        <div className="border-t border-zinc-950/5 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button
-            onClick={() => logout().then(() => navigate("/login"))}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-zinc-600 hover:bg-zinc-100 active:bg-zinc-100"
-          >
-            <LogOut className="size-5" />
-            Déconnexion
-          </button>
-        </div>
+          <Settings className="size-[18px] shrink-0 text-zinc-400 transition duration-300 group-hover:rotate-90 group-hover:text-zinc-700" />
+        </Link>
+      </div>
     </>
   );
 }
@@ -177,7 +207,9 @@ function MenuLink({ item, active, onClick }: { item: MenuItem; active: boolean; 
       <Icon className={`size-5 ${active ? "text-brand-600" : "text-zinc-400"}`} strokeWidth={2} />
       <span className="flex-1">{label}</span>
       {badge > 0 && (
-        <span className="min-w-6 rounded-full bg-brand-600 px-2 py-0.5 text-center text-xs font-semibold text-white tabular-nums">{badge}</span>
+        <span className="min-w-6 rounded-full bg-brand-600 px-2 py-0.5 text-center text-xs font-semibold text-white tabular-nums">
+          {badge}
+        </span>
       )}
       {external && <ChevronRight className="size-4 text-zinc-300" />}
     </>

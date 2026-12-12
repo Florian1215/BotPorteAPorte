@@ -156,43 +156,39 @@ export default function PredefinedTour() {
       </MapLayers>
 
       {!selected ? (
-        <Sheet
-          half
-          title="Tournée préparée"
-          onLocate={backToMe}
-          action={origin && <RadiusPicker value={radius} onChange={pickRadius} />}
-        >
+        <Sheet half title="Tournée préparée" onLocate={backToMe} action={origin && <RadiusPicker value={radius} onChange={pickRadius} />}>
           {origin === undefined && <LocationStatus geo={geo} onRetry={geo.retry} />}
           {origin !== undefined && !areas && !areasError && <Loading />}
           {areasError && <Alert>{areasError}</Alert>}
           {areas?.length === 0 && (
-            <EmptyState icon={MapPinned} title={origin ? `Aucune zone à moins de ${radius} km` : "Aucune zone préparée"}>
-            </EmptyState>
+            <EmptyState icon={MapPinned} title={origin ? `Aucune zone à moins de ${radius} km` : "Aucune zone préparée"}></EmptyState>
           )}
-          <div className="space-y-2">
+          {/* Like the zones' page: no frame per zone, a straight line between them, the rounded hover inside. */}
+          <div className="-mx-1 divide-y divide-zinc-950/[0.07] px-1">
             {areas?.map((area) => (
-              <button
-                key={area.id}
-                onClick={() => select(area)}
-                disabled={area.n_to_visit === 0}
-                className="flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-zinc-950/[0.08] active:bg-zinc-50 disabled:opacity-50"
-              >
-                <span
-                  className={`flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold tabular-nums ${area.score >= 40 ? "text-white" : "text-zinc-900"}`}
-                  style={{ background: scoreColor(area.score) }}
-                  title="Score de la zone (sur 100)"
+              <div key={area.id}>
+                <button
+                  onClick={() => select(area)}
+                  disabled={area.n_to_visit === 0}
+                  className="flex w-full items-center gap-3 rounded-lg px-1 py-2.5 text-left hover:bg-zinc-50 active:bg-zinc-100 disabled:opacity-50 disabled:hover:bg-transparent"
                 >
-                  {Math.round(area.score)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold tracking-tight">{area.name}</p>
-                  <p className="text-xs text-zinc-500 tabular-nums">
-                    {area.n_to_visit} adresse{area.n_to_visit > 1 ? "s" : ""} à visiter
-                    {area.done_pct > 0 ? ` · ${area.done_pct.toLocaleString("fr")} % des portes faites` : ""}
-                  </p>
-                </div>
-                <ChevronRight className="size-5 text-zinc-300" />
-              </button>
+                  <span
+                    className={`flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold tabular-nums ${area.score >= 40 ? "text-white" : "text-zinc-900"}`}
+                    style={{ background: scoreColor(area.score) }}
+                    title="Score de la zone (sur 100)"
+                  >
+                    {Math.round(area.score)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold tracking-tight">{area.name}</p>
+                    <p className="text-xs text-zinc-500 tabular-nums">
+                      {area.n_to_visit} adresse{area.n_to_visit > 1 ? "s" : ""} à visiter
+                      {area.done_pct > 0 ? ` · ${area.done_pct.toLocaleString("fr")} % des portes faites` : ""}
+                    </p>
+                  </div>
+                  <ChevronRight className="size-5 text-zinc-300" />
+                </button>
+              </div>
             ))}
           </div>
         </Sheet>

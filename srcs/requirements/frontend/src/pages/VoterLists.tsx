@@ -11,6 +11,7 @@ import { importDate, lecDate, matchesQuery } from "../lib/format";
 import { Modal } from "../components/Modal";
 import { SortHeader, useSort } from "../components/sort";
 import { MiniMap } from "../components/map";
+import { OrgLogo } from "../components/organization";
 import { useApi } from "../api/query";
 import { AdminSection } from "./Admin";
 
@@ -26,11 +27,15 @@ export default function VoterLists() {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
-  // The LEC opened in the pop-up (a click on its row), and the file picked with its « Importer » button.
+  // The LEC opened in the pop-up (a click on its row); the import pop-up of its « Importer » button, with the file picked.
   const [opened, setOpened] = useState<VoterList | null>(null);
-  const [picked, setPicked] = useState<File | null>(null);
+  const [picked, setPicked] = useState<{ list: VoterList; file: File } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importing = useRef<VoterList | null>(null);
+  const closeImport = () => {
+    setPicked(null);
+    void reload(); // the addresses' counts may have changed
+  };
   const reload = () =>
     api<VoterList[]>("/manage/voter-lists/")
       .then(setLists)
@@ -56,7 +61,7 @@ export default function VoterLists() {
 
   return (
     <AdminSection>
-      {/* « Importer » of a row: the file is picked here, then its LEC opens with the import's dry run. */}
+      {/* « Importer » of a row: the file is picked here, then the import pop-up opens with its dry run. */}
       <input
         ref={fileInput}
         type="file"
@@ -65,10 +70,7 @@ export default function VoterLists() {
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
-          if (file && importing.current) {
-            setPicked(file);
-            setOpened(importing.current);
-          }
+          if (file && importing.current) setPicked({ list: importing.current, file });
         }}
       />
       {/* One line: the search (when there are LECs), then "Nouvelle" at the far right, same height. */}
@@ -130,12 +132,8 @@ export default function VoterLists() {
                 </td>
                 <td className="px-3 py-2.5 text-xs font-semibold text-zinc-500">{l.country_code || "—"}</td>
                 <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                  {/* The active ones only; the disabled ones are in the LEC's pop-up. */}
                   <span className="font-medium text-zinc-800">{fr(l.n_active)}</span>
-                  {l.n_disabled > 0 && (
-                    <span className="ml-2 text-xs text-zinc-400">
-                      + {fr(l.n_disabled)} désactivée{l.n_disabled > 1 ? "s" : ""}
-                    </span>
-                  )}
                 </td>
                 <td className={`px-3 py-2.5 whitespace-nowrap ${l.list_date ? "text-zinc-700" : "text-amber-700"}`}>
                   {l.list_date ? lecDate(l.list_date) : "Jamais importée"}
@@ -180,14 +178,12 @@ export default function VoterLists() {
           wide
           onClose={() => {
             setOpened(null);
-            setPicked(null);
             void reload(); // counts, name, organizations may have changed
           }}
         >
           <VoterListContent
             id={opened.id}
             plain
-            initialFile={picked}
             onLoaded={setOpened}
             onDeleted={() => {
               setOpened(null);
@@ -196,7 +192,29 @@ export default function VoterLists() {
           />
         </Modal>
       )}
+      {picked && (
+        <Modal title="Importer la LEC" subtitle={listTitle(picked.list)} wide onClose={closeImport}>
+          <VoterListImport list={picked.list} file={picked.file} onClose={closeImport} />
+        </Modal>
+      )}
     </AdminSection>
+  );
+}
+
+/** The import of a LEC alone (its « Importer » button): what the file changes, and the LEC's addresses on a map. */
+function VoterListImport({ list, file, onClose }: { list: VoterList; file: File; onClose: () => void }) {
+  // The file's addresses on the map (those already located); the LEC's until the file is read.
+  const [filePoints, setFilePoints] = useState<[number, number][] | null>(null);
+  const { data: dots } = useApi<{ points?: [number, number][] }>(`/manage/voter-lists/${list.id}/addresses/`, { points: 1 });
+  return (
+    <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="space-y-1.5 md:sticky md:top-0 md:order-last">
+        <MiniMap area={null} points={filePoints ?? dots?.points} className="h-52 md:h-[26rem]" />
+      </div>
+      <div className="min-w-0">
+        <AddressImport voterList={list.id} plain initialFile={file} onPreview={(r) => setFilePoints(r.points ?? [])} onClose={onClose} />
+      </div>
+    </div>
   );
 }
 
@@ -334,13 +352,11 @@ const listSubtitle = (list: VoterList) => (list.imported_at ? `Importée le ${im
 function VoterListContent({
   id,
   plain = false,
-  initialFile,
   onLoaded,
   onDeleted,
 }: {
   id: number;
   plain?: boolean;
-  initialFile?: File | null;
   onLoaded?: (list: VoterList) => void;
   onDeleted: () => void;
 }) {
@@ -377,15 +393,15 @@ function VoterListContent({
     (list.organizations.length === 0 ? (
       <p className="text-sm text-zinc-500">Aucune. Choisis cette LEC à la création d'une organisation, ou dans ses réglages.</p>
     ) : plain ? (
-      // Straight dividers between the rows; the rounded hover stays inside each row.
+      // Straight dividers between the rows; the hover fills the whole row, up to the dividers.
       <div className="divide-y divide-zinc-950/[0.07]">
         {list.organizations.map((o) => (
-          <div key={o.code} className="py-0.5">
+          <div key={o.code}>
             <Link
               to={`/organizations/${o.code}`}
-              className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-sm hover:bg-zinc-100"
+              className="-mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2 text-sm hover:bg-zinc-100"
             >
-              <Building2 className="size-4 shrink-0 text-zinc-400" />
+              <OrgLogo organization={o} className="size-7 text-xs" />
               <span className="min-w-0 flex-1 truncate font-medium">{o.name}</span>
               {o.city && <span className="shrink-0 text-xs text-zinc-500">{o.city}</span>}
               <ChevronRight className="size-3.5 shrink-0 text-zinc-300" />
@@ -412,7 +428,7 @@ function VoterListContent({
     <>
       <section className={section}>
         <SectionTitle>Liste du consulat</SectionTitle>
-        <AddressImport voterList={list.id} plain={plain} initialFile={initialFile} />
+        <AddressImport voterList={list.id} plain={plain} />
       </section>
 
       <section className={section}>
@@ -455,7 +471,7 @@ function VoterListContent({
         (plain ? (
           // Pop-up: the details on the left, condensed; the LEC's addresses on a map on the right (above on a phone).
           <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_17rem]">
-            <MiniMap area={null} points={dots?.points} className="h-52 md:sticky md:top-0 md:order-last md:h-[26rem]" />
+            <MiniMap area={null} points={dots?.points} className="h-52 md:order-last md:h-auto md:min-h-[26rem]" />
             <div className="flex min-w-0 flex-col justify-between gap-6">{details}</div>
           </div>
         ) : (

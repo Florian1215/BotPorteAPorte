@@ -62,13 +62,15 @@ export type VoterList = {
   list_date: string | null;
   n_active: number;
   n_disabled: number;
-  organizations: { code: string; name: string; city: string }[];
+  organizations: { code: string; name: string; city: string; logo_url: string | null }[];
 };
 
 export type Role = "militant" | "experienced" | "manager" | "circo_admin" | "admin";
 
 export type User = {
   id: number;
+  /** The account's creation, or the first door knocked with the old Telegram bot when earlier. */
+  member_since: string;
   email: string;
   first_name: string;
   last_name: string;
@@ -453,11 +455,16 @@ export type ImportReport = {
   moved: number;
   /** Distinct addresses never located before (the slow part of the import). */
   to_geocode: number;
+  /** People at an address the map never found (a previous import tried): left out again. */
+  unlocated?: number;
   not_geocoded: number;
   not_geocoded_examples: string[];
   /** Why some addresses could not be sent to ArcGIS (service refused or unreachable). */
   geocoding_warnings?: string[];
   dry_run?: boolean;
+  /** Dry run: where the file's people live, as far as known before geocoding ([lat, lon]). */
+  points?: [number, number][];
+  n_located?: number;
 };
 
 export type Election = {
@@ -509,7 +516,9 @@ export type TourHistoryItem = {
   success: number;
   results: Record<ResultValue, number>;
   distance_m: number | null;
+  /** The election its doors were knocked for (the history's separators); null when no door was knocked. */
+  election: string | null;
 };
 
 /** `next_offset`: "<web tours>,<bot outings>" already shown, to send back as ?offset=. */
-export type TourHistoryPage = { tours: TourHistoryItem[]; next_offset: string | null };
+export type TourHistoryPage = { tours: TourHistoryItem[]; next_offset: string | null; page?: number; pages?: number };

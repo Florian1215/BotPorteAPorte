@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 
 import Layout from "./components/Layout";
 import { MapShell } from "./components/map";
@@ -22,7 +22,7 @@ import OrganizationSettings from "./pages/OrganizationSettings";
 import Pending, { AskName } from "./pages/Pending";
 import Ranking from "./pages/Ranking";
 import PredefinedTour from "./pages/PredefinedTour";
-import SiteUsers, { SiteUserDetail } from "./pages/SiteUsers";
+import SiteUsers from "./pages/SiteUsers";
 import Stats from "./pages/Stats";
 import TourHistory from "./pages/TourHistory";
 import TourPage from "./pages/TourPage";
@@ -46,7 +46,9 @@ function RequireRight({ allowed, children }: { allowed: (user: User) => boolean;
 
 /** Responsables (and site admins inside an organization): zones. */
 function RequireManager({ children }: { children: React.ReactNode }) {
-  return <RequireRight allowed={(u) => Boolean(u.organization && (u.can_manage_organization || u.is_administrator))}>{children}</RequireRight>;
+  return (
+    <RequireRight allowed={(u) => Boolean(u.organization && (u.can_manage_organization || u.is_administrator))}>{children}</RequireRight>
+  );
 }
 
 /**
@@ -69,9 +71,12 @@ function AreasRoute() {
 /** The map is always on screen; every route is an overlay on top of it. */
 export default function App() {
   const { user, loading } = useAuth();
-  // A member works in the constituency of their organization: in another one's URL, they are sent to theirs.
-  // Site admins go anywhere (the URL is the constituency they work on).
-  const own = user && !user.is_site_admin ? user.organization?.circonscription_number : null;
+  const { pathname } = useLocation();
+  // Everyone works in the constituency of their organization: in another one's URL (typed, or after logging in),
+  // they are sent to theirs. Only site admins, in the administration panel, stay in any constituency (the URL is
+  // the one they work on); leaving the panel brings them back to theirs.
+  const inAdministration = pathname === "/administration" || pathname.startsWith("/administration/");
+  const own = user && !(user.is_site_admin && inAdministration) ? user.organization?.circonscription_number : null;
   const elsewhere = Boolean(own && own !== CIRCONSCRIPTION);
   useEffect(() => {
     if (elsewhere && own) switchCirconscription(own);
@@ -155,14 +160,6 @@ export default function App() {
               element={
                 <RequireRight allowed={(u) => u.is_administrator}>
                   <VoterListDetail />
-                </RequireRight>
-              }
-            />
-            <Route
-              path="users/:id"
-              element={
-                <RequireRight allowed={(u) => u.is_administrator}>
-                  <SiteUserDetail />
                 </RequireRight>
               }
             />

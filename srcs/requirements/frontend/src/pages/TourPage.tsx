@@ -1,4 +1,21 @@
-import { ArrowRight, CircleStop, Clock, Flag, Footprints, House, Mail, MailX, Navigation, Route as RouteIcon, Share2, SkipForward, Undo2, X, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  CircleStop,
+  Clock,
+  DoorOpen,
+  Flag,
+  Footprints,
+  House,
+  Mail,
+  MailX,
+  Navigation,
+  Route as RouteIcon,
+  Share2,
+  SkipForward,
+  Undo2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Marker, Polyline } from "react-leaflet";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -9,7 +26,15 @@ import { FitBounds, FlyTo, MapLayers, PinMarker, stopIcon } from "../components/
 import TourStory, { recapOfTour } from "../components/TourStory";
 import { Alert, Button, OverlaySpinner, ResultButtons, Sheet, StatTile } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
-import { ABSENT_DETAIL_BY_VALUE, NAVIGATION_APPS, RESULT_BY_VALUE, formatDistance, formatDuration, navigationUrl } from "../lib/constants";
+import {
+  ABSENT_DETAIL_BY_VALUE,
+  NAVIGATION_APPS,
+  RESULT_BY_VALUE,
+  RESULTS,
+  formatDistance,
+  formatDuration,
+  navigationUrl,
+} from "../lib/constants";
 
 export default function TourPage() {
   const { id } = useParams();
@@ -17,7 +42,9 @@ export default function TourPage() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    api<Tour>(`/tours/${id}/`).then(setTour).catch((e) => setError(errorMessage(e)));
+    api<Tour>(`/tours/${id}/`)
+      .then(setTour)
+      .catch((e) => setError(errorMessage(e)));
   }, [id]);
   useEffect(load, [load]);
 
@@ -90,9 +117,19 @@ function LastVisit({ visit }: { visit: NonNullable<Stop["last_visit"]> }) {
   const full = `${result.label}${detail ? ` (${detail.label.toLowerCase()})` : ""} le ${date}${visit.election ? ` ${visit.election}` : ""}`;
   const DetailIcon = detail ? ABSENT_DETAIL_ICONS[detail.value] : null;
   return (
-    <p className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-[13px] ring-1 ${LAST_VISIT_TONES[visit.result]}`} title={full} aria-label={`Adresse visitée : ${full}`}>
+    <p
+      className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-[13px] ring-1 ${LAST_VISIT_TONES[visit.result]}`}
+      title={full}
+      aria-label={`Adresse visitée : ${full}`}
+    >
       <span className="min-w-0 flex-1 truncate">
-        Adresse visitée{election && <> · <span className="font-semibold">{election[0].toUpperCase() + election.slice(1)}</span></>}
+        Adresse visitée
+        {election && (
+          <>
+            {" "}
+            · <span className="font-semibold">{election[0].toUpperCase() + election.slice(1)}</span>
+          </>
+        )}
       </span>
       <span className={`flex size-6 shrink-0 items-center justify-center rounded-full text-white ${result.disc}`}>
         <result.icon className="size-3.5" strokeWidth={2.5} />
@@ -174,7 +211,11 @@ function TourLayers({
     <MapLayers>
       <FitBounds points={allPoints} fitKey={`${tour.id}-${tour.status}`} />
       {street ? (
-        <Polyline positions={tour.route!} interactive={false} pathOptions={{ color: "#d1271c", weight: 5, opacity: 0.55, lineCap: "round", lineJoin: "round" }} />
+        <Polyline
+          positions={tour.route!}
+          interactive={false}
+          pathOptions={{ color: "#d1271c", weight: 5, opacity: 0.55, lineCap: "round", lineJoin: "round" }}
+        />
       ) : (
         <Polyline
           positions={stopsLine}
@@ -283,7 +324,10 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       window.clearTimeout(advanceTimer.current);
       const stay = current?.id ?? null;
       setSkipped((prev) => (stopIds.some((sid) => prev.has(sid)) ? new Set([...prev].filter((sid) => !stopIds.includes(sid))) : prev));
-      const updated = await api<Tour>(`/tours/${tour.id}/results/`, { method: "POST", body: { stop_ids: stopIds, result, absent_detail: absentDetail ?? "" } });
+      const updated = await api<Tour>(`/tours/${tour.id}/results/`, {
+        method: "POST",
+        body: { stop_ids: stopIds, result, absent_detail: absentDetail ?? "" },
+      });
       setSelectedId(stay);
       setTour(updated);
       setAdvancing(true);
@@ -385,22 +429,16 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
     </button>
   );
 
-  const backCard = backStop?.result && (
+  // End screen (only skipped addresses left): the same discreet link as "back", to the last door done.
+  const lastDoorLink = backStop?.result && (
     <button
       type="button"
       onClick={goBack}
-      className="flex w-full items-center gap-3 rounded-2xl bg-zinc-50 px-3.5 py-2.5 text-left ring-1 ring-zinc-950/5 transition active:bg-zinc-100"
+      disabled={busy !== null}
+      className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-zinc-500 active:bg-zinc-100 disabled:opacity-60"
     >
-      <Undo2 className="size-[18px] shrink-0 text-zinc-500" />
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold">Revenir à la dernière porte</span>
-        <span className="flex items-center gap-1.5 truncate text-xs text-zinc-500">
-          <ResultDot value={backStop.result} small />
-          <span className="truncate">
-            {personName(backStop)} · {backStop.absent_detail ? ABSENT_DETAIL_BY_VALUE[backStop.absent_detail].label : RESULT_BY_VALUE[backStop.result].label}
-          </span>
-        </span>
-      </span>
+      <Undo2 className="size-4 shrink-0" />
+      <span className="truncate">Revenir à la dernière porte</span>
     </button>
   );
 
@@ -423,7 +461,12 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
           }
         >
           <div className="grid grid-cols-2 gap-2">
-            <Metric icon={RouteIcon} label="Distance" value={formatDistance(tour.route_distance_m)} hint={tour.route_approximate ? "à vol d'oiseau" : undefined} />
+            <Metric
+              icon={RouteIcon}
+              label="Distance"
+              value={formatDistance(tour.route_distance_m)}
+              hint={tour.route_approximate ? "à vol d'oiseau" : undefined}
+            />
             <Metric icon={Clock} label="Marche" value={`~${formatDuration(tour.route_duration_s)}`} />
           </div>
           {tour.too_many_addresses && <Alert kind="warning">Limite de {tour.stops.length} portes</Alert>}
@@ -438,12 +481,19 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       <>
         {layers}
         <Sheet
-          title={skippedGroups.length ? `${skippedGroups.length} adresse${skippedGroups.length > 1 ? "s" : ""} passée${skippedGroups.length > 1 ? "s" : ""}` : "Toutes les portes sont faites"}
-          subtitle="Retournes-y maintenant, ou termine la tournée : elles seront libérées pour les autres militant·es."
+          title={
+            skippedGroups.length
+              ? `${skippedGroups.length} adresse${skippedGroups.length > 1 ? "s" : ""} passée${skippedGroups.length > 1 ? "s" : ""}`
+              : "Toutes les portes sont faites"
+          }
           footer={
-            <Button className="w-full" icon={Flag} loading={busy === "finish"} onClick={finish}>
-              Terminer la tournée
-            </Button>
+            // Same "finish" as after the last door (then the recap), the way back to the last door above it.
+            <div className="space-y-2">
+              {lastDoorLink}
+              <Button className="w-full" icon={Flag} loading={busy === "finish"} onClick={finish}>
+                Terminer la tournée
+              </Button>
+            </div>
           }
         >
           {error && <Alert>{error}</Alert>}
@@ -458,7 +508,9 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
                     onClick={() => openStop(first.id)}
                     className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition active:bg-zinc-50"
                   >
-                    <span className="flex h-6 shrink-0 items-center rounded-md bg-zinc-200 px-1.5 text-xs font-semibold text-zinc-700 tabular-nums">#{first.position + 1}</span>
+                    <span className="flex h-6 shrink-0 items-center rounded-md bg-zinc-200 px-1.5 text-xs font-semibold text-zinc-700 tabular-nums">
+                      #{first.position + 1}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium">{g.stops.map(personName).join(", ")}</span>
                       <span className="block truncate text-xs text-zinc-500">{first.address.address}</span>
@@ -469,7 +521,6 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
               })}
             </div>
           )}
-          {backCard}
         </Sheet>
       </>
     );
@@ -486,7 +537,10 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
       <Sheet
         title={
           // 1. who (the name on the doorbell)
-          <span key={stepKey} className="block animate-[step-in_.35s_cubic-bezier(.2,.8,.2,1)] text-[1.6rem] short:text-[1.35rem] leading-tight font-bold tracking-[-0.025em]">
+          <span
+            key={stepKey}
+            className="block animate-[step-in_.35s_cubic-bezier(.2,.8,.2,1)] text-[1.6rem] short:text-[1.35rem] leading-tight font-bold tracking-[-0.025em]"
+          >
             {personName(current)}
           </span>
         }
@@ -517,14 +571,26 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
               Terminer la tournée
             </Button>
           ) : (
-            <StopTourButton confirm={confirmStop} setConfirm={setConfirmStop} busy={busy === "finish"} onStop={finish} back={nextLink || backLink} empty={visitedCount === 0} />
+            <StopTourButton
+              confirm={confirmStop}
+              setConfirm={setConfirmStop}
+              busy={busy === "finish"}
+              onStop={finish}
+              back={nextLink || backLink}
+              empty={visitedCount === 0}
+            />
           )
         }
       >
         <div className="flex items-center gap-3">
-          <span className="flex h-7 items-center rounded-lg bg-zinc-900 px-2 text-xs font-semibold text-white tabular-nums">#{people[0].position + 1}</span>
+          <span className="flex h-7 items-center rounded-lg bg-zinc-900 px-2 text-xs font-semibold text-white tabular-nums">
+            #{people[0].position + 1}
+          </span>
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
-            <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${(visitedCount / tour.stops.length) * 100}%` }} />
+            <div
+              className="h-full rounded-full bg-brand-600 transition-all"
+              style={{ width: `${(visitedCount / tour.stops.length) * 100}%` }}
+            />
           </div>
           <span className="text-xs font-semibold text-zinc-500 tabular-nums">
             {visitedCount}/{tour.stops.length}
@@ -571,8 +637,12 @@ function TourControls({ tour, setTour }: { tour: Tour; setTour: (t: Tour) => voi
                       aria-current={on}
                       className={`flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition ${on ? "bg-brand-50" : "active:bg-zinc-50"}`}
                     >
-                      <span className={`size-4 shrink-0 rounded-full ${on ? "border-[5px] border-brand-600" : "border-2 border-zinc-300"}`} />
-                      <span className={`min-w-0 flex-1 truncate text-[15px] ${on ? "font-semibold text-brand-700" : "font-medium"}`}>{personName(st)}</span>
+                      <span
+                        className={`size-4 shrink-0 rounded-full ${on ? "border-[5px] border-brand-600" : "border-2 border-zinc-300"}`}
+                      />
+                      <span className={`min-w-0 flex-1 truncate text-[15px] ${on ? "font-semibold text-brand-700" : "font-medium"}`}>
+                        {personName(st)}
+                      </span>
                       {st.result ? <ResultDot value={st.result} /> : <span className="text-xs text-zinc-400">à faire</span>}
                     </button>
                   );
@@ -649,6 +719,7 @@ function TourSummary({ tour }: { tour: Tour }) {
   // The recap as an Instagram story (photo + recap).
   const [sharing, setSharing] = useState(false);
   const PromiseIcon = RESULT_BY_VALUE.commitment_to_vote.icon;
+  const doors = RESULTS.reduce((n, r) => n + (s[r.value] ?? 0), 0);
   return (
     <Sheet
       title={
@@ -660,7 +731,10 @@ function TourSummary({ tour }: { tour: Tour }) {
       footerDivider={false}
       footer={
         <div className="grid grid-cols-2 gap-2">
-          <Link to="/" className="flex min-h-12 items-center justify-center gap-2 rounded-2xl font-semibold text-zinc-800 ring-1 ring-zinc-950/10 active:bg-zinc-50">
+          <Link
+            to="/"
+            className="flex min-h-12 items-center justify-center gap-2 rounded-2xl font-semibold text-zinc-800 ring-1 ring-zinc-950/10 active:bg-zinc-50"
+          >
             <House className="size-[18px]" /> Accueil
           </Link>
           <button
@@ -673,21 +747,34 @@ function TourSummary({ tour }: { tour: Tour }) {
         </div>
       }
     >
-      {sharing && <TourStory recap={recapOfTour(tour)} tourIds={[tour.id]} organization={user?.organization ? { name: user.organization.name, logo_url: user.organization.logo_url ?? null } : null} onClose={() => setSharing(false)} />}
-      {/* promesses de vote first (highlighted), then bonnes conversations, then absent·es */}
+      {sharing && (
+        <TourStory
+          recap={recapOfTour(tour)}
+          tourIds={[tour.id]}
+          hint
+          organization={user?.organization ? { name: user.organization.name, logo_url: user.organization.logo_url ?? null } : null}
+          onClose={() => setSharing(false)}
+        />
+      )}
+      {/* promesses de vote first (highlighted), bonnes conversations, all the doors knocked; the detail below */}
       <div className="grid grid-cols-3 gap-2">
         <StatTile value={s.commitment_to_vote} label={`promesse${s.commitment_to_vote > 1 ? "s" : ""} de vote`} icon={PromiseIcon} accent />
-        <StatTile value={s.good_conversation} label={`bonne${s.good_conversation > 1 ? "s" : ""} conversation${s.good_conversation > 1 ? "s" : ""}`} icon={RESULT_BY_VALUE.good_conversation.icon} />
-        <StatTile value={s.address_to_retry} label={`absent·e${s.address_to_retry > 1 ? "s" : ""}`} icon={RESULT_BY_VALUE.address_to_retry.icon} />
+        <StatTile
+          value={s.good_conversation}
+          label={`bonne${s.good_conversation > 1 ? "s" : ""} conversation${s.good_conversation > 1 ? "s" : ""}`}
+          icon={RESULT_BY_VALUE.good_conversation.icon}
+        />
+        <StatTile value={doors} label={`adresse${doors > 1 ? "s" : ""} au total`} icon={DoorOpen} />
       </div>
 
-      {(s.not_interested > 0 || s.do_not_contact > 0 || s.address_failure > 0 || s.not_visited > 0) && (
+      {(s.address_to_retry > 0 || s.not_interested > 0 || s.do_not_contact > 0 || s.address_failure > 0 || s.not_visited > 0) && (
         // No frame: plain rows, each only when there are some.
         <div className="divide-y divide-zinc-950/[0.07]">
+          {s.address_to_retry > 0 && <Row label={s.address_to_retry > 1 ? "Absent·es" : "Absent·e"} value={s.address_to_retry} />}
           {s.not_interested > 0 && <Row label="Personnes peu intéressées" value={s.not_interested} />}
           {s.do_not_contact > 0 && <Row label="Ne plus déranger" value={s.do_not_contact} />}
           {s.address_failure > 0 && <Row label="Adresses introuvables" value={s.address_failure} />}
-          {s.not_visited > 0 && <Row label="Adresses non visitées (libérées)" value={s.not_visited} />}
+          {s.not_visited > 0 && <Row label="Adresses non visitées" value={s.not_visited} />}
         </div>
       )}
     </Sheet>
@@ -709,7 +796,10 @@ function Metric({ icon: Icon, label, value, hint }: { icon: typeof Clock; label:
 function ResultDot({ value, small = false }: { value: ResultValue; small?: boolean }) {
   const r = RESULT_BY_VALUE[value];
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full text-white ${r.disc} ${small ? "size-4" : "size-6"}`} title={r.label}>
+    <span
+      className={`flex shrink-0 items-center justify-center rounded-full text-white ${r.disc} ${small ? "size-4" : "size-6"}`}
+      title={r.label}
+    >
       <r.icon className={small ? "size-2.5" : "size-3.5"} strokeWidth={2.5} />
     </span>
   );

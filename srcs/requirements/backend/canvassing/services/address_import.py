@@ -84,6 +84,8 @@ class ImportReport:
     invalid: int = 0
     errors: list[str] = field(default_factory=list)
     to_geocode: int = 0  # distinct addresses not geocoded yet (the slow part)
+    # People of the file at an address the map never found (a previous import tried): not stored, so not "new".
+    unlocated: int = 0
     not_geocoded: int = 0
     not_geocoded_examples: list[str] = field(default_factory=list)
     geocoding_warnings: list[str] = field(default_factory=list)  # e.g. ArcGIS refused or unreachable
@@ -330,12 +332,42 @@ def plan_import(voter_list: VoterList, entries: list[Entry], report: ImportRepor
     report.disabled = len(plan.gone)
     keys = {e.geocode_key for e in plan.to_geocode()}
     report.to_geocode = len(keys) - GeocodeCache.objects.filter(query__in=keys).count() if keys else 0
+    # Already tried and not found: they were left out last time and will be again, they are not newcomers.
+    not_found = set(GeocodeCache.objects.filter(query__in=keys, found=False).values_list("query", flat=True)) if keys else set()
+    report.unlocated = sum(1 for e in plan.create if e.lat is None and e.geocode_key in not_found)
+    report.new -= report.unlocated
     return plan
 
 
 def preview(voter_list: VoterList, data: bytes, filename: str) -> ImportReport:
     entries, report = read_file(data, filename, voter_list.country_code)
     return plan_import(voter_list, entries, report).report
+
+
+PREVIEW_POINTS_LIMIT = 5000
+
+
+def preview_with_points(voter_list: VoterList, data: bytes, filename: str) -> dict:
+    """The dry run, and where the file's people live as far as known without geocoding: [lat, lon] (coordinates of
+    the file, the address already known when they did not move, or an address geocoded before). The others are
+    located only by the import itself."""
+    entries, report = read_file(data, filename, voter_list.country_code)
+    plan = plan_import(voter_list, entries, report)
+    cache = {
+        c.query: (c.lat, c.lon)
+        for c in GeocodeCache.objects.filter(query__in={e.geocode_key for e in plan.to_geocode()}, found=True)
+    }
+
+    def where(entry: Entry, address: Address | None) -> tuple[float, float] | None:
+        if entry.lat is not None:
+            return entry.lat, entry.lon
+        if address is not None and address.location is not None and not _moved(address, entry):
+            return address.lat, address.lon
+        return cache.get(entry.geocode_key)
+
+    points = [where(e, None) for e in plan.create] + [where(e, a) for a, e in plan.update]
+    located = [[round(p[0], 5), round(p[1], 5)] for p in points if p is not None and p[0] is not None]
+    return {**report.as_dict(), "points": located[:PREVIEW_POINTS_LIMIT], "n_located": len(located)}
 
 
 # --------------------------------------------------------------------------- geocoding + saving
@@ -362,8 +394,8 @@ def geocode_plan(plan: Plan, country_code: str, progress=None) -> None:
             if len(report.not_geocoded_examples) < MAX_ERRORS_REPORTED:
                 report.not_geocoded_examples.append(entry.parsed.to_str())
     not_found = {id(e) for e in todo if e.lat is None}
-    report.new -= sum(1 for e in plan.create if id(e) in not_found)
     plan.create = [e for e in plan.create if id(e) not in not_found]
+    report.new = len(plan.create)  # those located (the ones known as unlocatable were already left out of `new`)
 
 
 UPDATED_FIELDS = [

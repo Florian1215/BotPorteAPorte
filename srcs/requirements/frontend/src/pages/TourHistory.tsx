@@ -1,10 +1,10 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { ChevronRight, History, Share2 } from "lucide-react";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, History, Share2 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
-import { apiKey } from "../api/query";
+import { apiKey, useApi } from "../api/query";
 import type { ResultValue, TourHistoryItem, TourHistoryPage } from "../api/types";
 import { SortHeader, useSort, type SortValue } from "../components/sort";
 import TourStory, { recapOfOuting } from "../components/TourStory";
@@ -20,6 +20,84 @@ type Scope = "mine" | "all";
  * "all": every tour of the site, with who and in which group (Tournées, site admins).
  */
 export default function TourHistory({ scope }: { scope: Scope }) {
+  return scope === "all" ? <AllTours /> : <MyTours />;
+}
+
+/** Every tour of the site (admin tab): the table, 30 rows a page, with the page numbers under it. */
+function AllTours() {
+  const [page, setPage] = useState(1);
+  const query = useApi<TourHistoryPage>("/tours/history/", { scope: "all", page }, { placeholderData: keepPreviousData });
+  const tours = query.data?.tours ?? [];
+  return (
+    <div className="mx-auto w-fit max-w-full min-w-[min(100%,48rem)]">
+      <AdminSection>
+        {query.error && <Alert>{errorMessage(query.error)}</Alert>}
+        {query.isPending && <Loading />}
+        {query.data && tours.length === 0 && <EmptyState icon={History} title="Aucune tournée pour l'instant" />}
+        {tours.length > 0 && (
+          <div className={query.isPlaceholderData ? "opacity-60 transition-opacity" : ""}>
+            <TourTable groups={groupTours(tours)} showWho flush />
+          </div>
+        )}
+        {(query.data?.pages ?? 1) > 1 && (
+          <Pagination
+            page={page}
+            pages={query.data!.pages!}
+            onChange={(next) => {
+              setPage(next);
+              window.scrollTo({ top: 0 });
+            }}
+          />
+        )}
+      </AdminSection>
+    </div>
+  );
+}
+
+/** Page numbers, sober: ‹ 1 … 4 5 6 … 12 › (the first, the last, and two around the current one). */
+function Pagination({ page, pages, onChange }: { page: number; pages: number; onChange: (page: number) => void }) {
+  const shown = [...new Set([1, pages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= pages))].sort((a, b) => a - b);
+  const button = "flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-sm tabular-nums";
+  return (
+    <nav aria-label="Pages" className="flex items-center justify-center gap-1 pt-2">
+      <button
+        type="button"
+        aria-label="Page précédente"
+        disabled={page === 1}
+        onClick={() => onChange(page - 1)}
+        className={`${button} text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 disabled:hover:bg-transparent`}
+      >
+        <ChevronLeft className="size-4" />
+      </button>
+      {shown.map((p, i) => (
+        <Fragment key={p}>
+          {i > 0 && p - shown[i - 1] > 1 && <span className="px-1 text-sm text-zinc-400">…</span>}
+          <button
+            type="button"
+            aria-current={p === page ? "page" : undefined}
+            onClick={() => onChange(p)}
+            className={`${button} ${p === page ? "bg-zinc-900 font-semibold text-white" : "text-zinc-600 hover:bg-zinc-100"}`}
+          >
+            {p}
+          </button>
+        </Fragment>
+      ))}
+      <button
+        type="button"
+        aria-label="Page suivante"
+        disabled={page === pages}
+        onClick={() => onChange(page + 1)}
+        className={`${button} text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 disabled:hover:bg-transparent`}
+      >
+        <ChevronRight className="size-4" />
+      </button>
+    </nav>
+  );
+}
+
+/** The militant's own tours (a sheet over the map), loaded 30 at a time with « Voir plus ». */
+function MyTours() {
+  const scope = "mine";
   const query = useInfiniteQuery({
     queryKey: apiKey("/tours/history/", { scope }),
     queryFn: ({ pageParam }) => api<TourHistoryPage>("/tours/history/", { query: { scope, offset: pageParam } }),
@@ -27,31 +105,18 @@ export default function TourHistory({ scope }: { scope: Scope }) {
     getNextPageParam: (last) => last.next_offset,
   });
   const tours = query.data?.pages.flatMap((p) => p.tours) ?? [];
-  const all = scope === "all";
-
-  const body = (
-    <>
+  return (
+    <Sheet title="Historique" subtitle="Tes tournées" locate={false}>
       {query.error && <Alert>{errorMessage(query.error)}</Alert>}
       {query.isPending && <Loading />}
       {query.data && tours.length === 0 && <EmptyState icon={History} title="Aucune tournée pour l'instant" />}
-      {/* Admin tab: the wide table; the militant's own history (a sheet, on a phone): one block per outing. */}
-      {tours.length > 0 && (all ? <TourTable groups={groupTours(tours)} showWho flush /> : <OutingList groups={groupTours(tours)} />)}
+      {/* One block per outing, made for a phone. */}
+      {tours.length > 0 && <OutingList groups={groupTours(tours)} />}
       {query.hasNextPage && (
         <Button variant="secondary" className="w-full" loading={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>
           Voir plus
         </Button>
       )}
-    </>
-  );
-  // Every tour of the site: a tab of the admin page; the user's own: a sheet over the map.
-  // Admin tab: the section is as wide as the table needs, centered on the page.
-  return all ? (
-    <div className="mx-auto w-fit max-w-full min-w-[min(100%,48rem)]">
-      <AdminSection>{body}</AdminSection>
-    </div>
-  ) : (
-    <Sheet title="Historique" subtitle="Tes tournées" locate={false}>
-      {body}
     </Sheet>
   );
 }
@@ -83,14 +148,19 @@ function groupTours(tours: TourHistoryItem[]): TourHistoryItem[][] {
   return groups;
 }
 
-const dayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+const shortDay = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+const dayWithYear = new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+/** "dim. 15 nov.", with the year when not this one (the separators are the elections, not the years). */
+const dayFormat = { format: (date: Date) => (date.getFullYear() === new Date().getFullYear() ? shortDay : dayWithYear).format(date) };
+/** The election of an outing (its newest tour that has one): the label of its separator. */
+const electionOf = (group: TourHistoryItem[]) => group.find((t) => t.election)?.election ?? "Sans élection";
 const timeFormat = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
 /** "14:05 → 17:30" (just the start while the tour has no end). */
 const hours = (start: Date, end: Date | null) =>
   end && end.getTime() !== start.getTime() ? `${timeFormat.format(start)} → ${timeFormat.format(end)}` : timeFormat.format(start);
 
-/** Date cell: "dim. 15 nov.", then in grey "14:05 → 17:30" (the year is a separator row of the table). */
+/** Date cell: "dim. 15 nov.", then in grey "14:05 → 17:30" (the election is a separator of the table). */
 function When({ start, end }: { start: Date; end: Date | null }) {
   return (
     <>
@@ -180,18 +250,19 @@ function TourTable({ groups, showWho, flush }: { groups: TourHistoryItem[][]; sh
     />
   );
 
-  // The outings by year (in date order): one <tbody> each, the year in a margin on its left. Sorted by another
-  // column, the years would split the order: one block, no year.
+  // The outings by election (in date order): one <tbody> each, the election in a margin on its left. Sorted by
+  // another column, the elections would split the order: one block, no election.
   const byDate = !sort || sort.key === "date";
-  const years: { year: number | null; groups: TourHistoryItem[][] }[] = [];
+  const years: { year: string | null; groups: TourHistoryItem[][] }[] = [];
   for (const group of sorted ?? []) {
-    const year = byDate ? new Date(group[group.length - 1].started_at).getFullYear() : null;
+    const year = byDate ? electionOf(group) : null;
     if (years.length > 0 && years[years.length - 1].year === year) years[years.length - 1].groups.push(group);
     else years.push({ year, groups: [group] });
   }
 
   // Header cells stay at the top of the page while scrolling (admin tab), with their line under them.
-  const head = `${th} ${flush ? "sticky top-0 z-10 bg-zinc-50 shadow-[inset_0_-1px_0_rgb(9_9_11/0.1)]" : ""}`;
+  // By election, the first election's line is the one under the header: no second line there.
+  const head = `${th} ${flush ? `sticky top-0 z-10 bg-zinc-50 ${byDate ? "" : "shadow-[inset_0_-1px_0_rgb(9_9_11/0.1)]"}` : ""}`;
 
   return (
     // No horizontal scroll box on the admin tab: it would stop the header from sticking to the page.
@@ -200,7 +271,7 @@ function TourTable({ groups, showWho, flush }: { groups: TourHistoryItem[][]; sh
         <thead className={flush ? "" : "border-b border-zinc-950/5 bg-zinc-50/80"}>
           <tr>
             <th className={head}>
-              <span className="sr-only">Année</span>
+              <span className="sr-only">Élection</span>
             </th>
             {header("Date", "date", true)}
             {showWho && header("Militant·e", "who", false)}
@@ -233,9 +304,11 @@ function TourTable({ groups, showWho, flush }: { groups: TourHistoryItem[][]; sh
           // Rows of the year: one per outing, plus its tours when unfolded.
           const rowSpan = ofYear.reduce((n, g) => n + 1 + (g.length > 1 && open.has(g[g.length - 1].id) ? g.length : 0), 0);
           const lead = (
-            <td rowSpan={rowSpan} className="w-0 border-t border-zinc-950/25 pt-2.5 pr-5 pl-1 align-top">
+            <td rowSpan={rowSpan} className="w-0 border-t border-zinc-950/10 pt-2.5 pr-5 pl-1 align-top">
               {year !== null && (
-                <span className={`block text-base font-semibold tracking-tight text-zinc-900 tabular-nums ${flush ? "sticky top-12" : ""}`}>
+                <span
+                  className={`block w-32 text-sm leading-snug font-semibold tracking-tight text-zinc-900 ${flush ? "sticky top-12" : ""}`}
+                >
                   {year}
                 </span>
               )}
@@ -247,7 +320,7 @@ function TourTable({ groups, showWho, flush }: { groups: TourHistoryItem[][]; sh
                 const first = group[group.length - 1]; // newest first: the last one started first
                 // The first row of a year carries the year's cell and its darker line.
                 const top =
-                  index === 0 ? { lead, className: "border-t border-zinc-950/25" } : { className: "border-t border-zinc-950/[0.07]" };
+                  index === 0 ? { lead, className: "border-t border-zinc-950/10" } : { className: "border-t border-zinc-950/[0.07]" };
                 if (group.length === 1) return <TourTr key={first.id} tour={first} showWho={showWho} {...top} />;
                 const expanded = open.has(first.id);
                 const end = new Date(Math.max(...group.map(endOf)));
@@ -281,7 +354,7 @@ function TourTable({ groups, showWho, flush }: { groups: TourHistoryItem[][]; sh
                     />
                     {expanded &&
                       group.map((tour) => (
-                        <TourTr key={tour.id} tour={tour} showWho={showWho} nested className="border-t border-zinc-950/[0.07]" />
+                        <TourTr key={tour.id} tour={tour} showWho={showWho} nested className="border-t border-zinc-950/[0.035]" />
                       ))}
                   </Fragment>
                 );
@@ -317,12 +390,9 @@ function TourTr({
   lead?: ReactNode;
   className?: string;
 }) {
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  // The admin's table: a row is not a link (the militant opens their tours from their own history).
   const start = new Date(tour.started_at);
   const end = tour.ended_at ? new Date(tour.ended_at) : null;
-  // Only the militant who did it can open a web tour (map + summary); the bot's outings cannot be opened.
-  const mine = tour.kind !== "bot" && tour.user.id === user?.id;
   return (
     <Tr
       row={rowOf([tour])}
@@ -338,8 +408,7 @@ function TourTr({
         showWho ? nested ? <span className="text-zinc-400">↳</span> : <Who tour={tour} organizations={[tour.organization.name]} /> : null
       }
       place={<span className="block max-w-56 truncate">{placeOf(tour)}</span>}
-      end={mine ? <ChevronRight className="ml-auto size-4 text-zinc-300" /> : null}
-      onClick={mine ? () => navigate(`/tours/${tour.id}`) : undefined}
+      end={null}
       lead={lead}
       className={`${className} ${nested ? "bg-zinc-50/70 text-[13px]" : ""}`}
     />
@@ -356,7 +425,7 @@ function Tr({
   onClick,
   className = "",
 }: {
-  /** First row of a year: the year's cell (spanning the year's rows). */
+  /** First row of an election: the election's cell (spanning its rows). */
   lead?: ReactNode;
   row: Row;
   date: ReactNode;
@@ -410,7 +479,6 @@ function OutingList({ groups }: { groups: TourHistoryItem[][] }) {
   const { user } = useAuth();
   const [sharing, setSharing] = useState<TourHistoryItem[] | null>(null);
   const [open, setOpen] = useState<Set<number>>(new Set());
-  const thisYear = new Date().getFullYear();
 
   return (
     <div className="-mx-6 divide-y divide-zinc-950/[0.07]">
@@ -427,8 +495,9 @@ function OutingList({ groups }: { groups: TourHistoryItem[][] }) {
         const start = new Date(first.started_at);
         const end = new Date(Math.max(...group.map(endOf)));
         const row = rowOf(group);
-        const year = start.getFullYear();
-        const previousYear = index > 0 ? new Date(groups[index - 1][groups[index - 1].length - 1].started_at).getFullYear() : thisYear;
+        // A separator above the first outing of each election (newest first).
+        const election = electionOf(group);
+        const newElection = index === 0 || electionOf(groups[index - 1]) !== election;
         const several = group.length > 1;
         const expanded = open.has(first.id);
         const opensTour = !several && first.kind !== "bot";
@@ -440,7 +509,7 @@ function OutingList({ groups }: { groups: TourHistoryItem[][] }) {
           });
         return (
           <Fragment key={first.id}>
-            {year !== previousYear && <p className="bg-zinc-50 px-6 py-1.5 text-sm font-semibold text-zinc-900 tabular-nums">{year}</p>}
+            {newElection && <p className="bg-zinc-50 px-6 py-1.5 text-sm font-semibold text-zinc-900">{election}</p>}
             <div className="px-6 py-3">
               <div className="flex items-start gap-3">
                 <OutingLink to={opensTour ? `/tours/${first.id}` : null} onToggle={several ? toggle : undefined}>

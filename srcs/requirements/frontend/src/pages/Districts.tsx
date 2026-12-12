@@ -393,25 +393,27 @@ function OverviewSheet({
         </Button>
       </div>
 
-      {/* Three rows high, scroll for the others. */}
-      <div className="-mx-1 max-h-[13.25rem] space-y-2 overflow-y-auto overscroll-contain px-1 py-px">
+      {/* Three rows high, scroll for the others. No frame per zone: a line between them. */}
+      <div className="-mx-1 max-h-[13.25rem] divide-y divide-zinc-950/[0.07] overflow-y-auto overscroll-contain px-1">
         {best.map((d) => (
-          <button
-            key={d.id}
-            onClick={() => onSelect(d.id)}
-            className="flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-zinc-950/[0.08] active:bg-zinc-50"
-          >
-            <ScoreBadge score={d.score} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold tracking-tight">{d.name}</p>
-              <p className="text-xs text-zinc-500 tabular-nums">
-                {d.n_done > 0
-                  ? `${d.n_done}/${d.n_total} Français·es faits · ${d.done_pct.toLocaleString("fr")} %`
-                  : `${d.n_total} Français·e${d.n_total > 1 ? "s" : ""}`}
-              </p>
-            </div>
-            <ChevronRight className="size-5 shrink-0 text-zinc-300" />
-          </button>
+          // The line is on the row, straight; the rounded hover stays inside it.
+          <div key={d.id}>
+            <button
+              onClick={() => onSelect(d.id)}
+              className="flex w-full items-center gap-3 rounded-lg px-1 py-2.5 text-left hover:bg-zinc-50 active:bg-zinc-100"
+            >
+              <ScoreBadge score={d.score} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold tracking-tight">{d.name}</p>
+                <p className="text-xs text-zinc-500 tabular-nums">
+                  {d.n_done > 0
+                    ? `${d.n_done}/${d.n_total} Français·es faits · ${d.done_pct.toLocaleString("fr")} %`
+                    : `${d.n_total} Français·e${d.n_total > 1 ? "s" : ""}`}
+                </p>
+              </div>
+              <ChevronRight className="size-5 shrink-0 text-zinc-300" />
+            </button>
+          </div>
         ))}
       </div>
     </Sheet>
@@ -448,6 +450,7 @@ function DistrictSheet({ id }: { id: number }) {
     <Sheet
       title={d.name}
       locate={false}
+      footerDivider={false}
       footer={
         <div className="flex gap-2">
           <Button
@@ -857,7 +860,7 @@ function ShareZone({ zone, onClose }: { zone: DistrictDetail; onClose: () => voi
   const shown = members?.filter((m) => matchesQuery(m.name, query));
 
   return (
-    <Modal title="Partager la zone" subtitle={zone.name} onClose={onClose}>
+    <Modal title="Partager la zone" subtitle={zone.name} divider={false} centered narrow onClose={onClose}>
       <div className="space-y-3">
         {error && <Alert>{error}</Alert>}
         {members && members.length > 0 && <SearchBar value={query} onChange={setQuery} placeholder="Rechercher un·e militant·e…" />}
@@ -871,17 +874,17 @@ function ShareZone({ zone, onClose }: { zone: DistrictDetail; onClose: () => voi
               type="button"
               onClick={() => toggle(m)}
               disabled={busy !== null}
-              className="flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-zinc-100"
+              className="flex w-full items-center gap-3 px-5 py-2 text-left hover:bg-zinc-100"
             >
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{m.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{m.name}</span>
               {busy === m.id ? (
                 <Spinner className="size-4" />
               ) : m.recommended ? (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-emerald-700">
                   <Check className="size-3.5" strokeWidth={3} /> Recommandée
                 </span>
               ) : (
-                <span className="text-xs font-semibold text-brand-700">Recommander</span>
+                <span className="text-[13px] font-semibold text-brand-700">Recommander</span>
               )}
             </button>
           ))}

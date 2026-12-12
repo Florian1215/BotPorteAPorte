@@ -117,6 +117,7 @@ def tour_history_row(tour) -> dict:
         "success": sum(results[r.value] for r in SUCCESS_RESULTS),
         "results": results,
         "distance_m": tour.route_distance_m,
+        "election": tour.election_name,
     }
 
 
@@ -126,6 +127,7 @@ class TourHistoryView(APIView):
 
     ?scope=mine (default): the user's own tours. ?scope=all: every tour of the site (site admins only).
     ?offset=: "<web tours>,<bot outings>" already shown (the `next_offset` of the previous page).
+    ?page=N (from 1): that page instead, with `page` and `pages` (the admin tab's page numbers).
     """
 
     def get(self, request):
@@ -140,6 +142,12 @@ class TourHistoryView(APIView):
         except ValueError:
             parts = [0]
         tour_offset, bot_offset = (parts + [0])[:2]
+        try:
+            page = max(1, int(request.query_params["page"])) if "page" in request.query_params else None
+        except ValueError:
+            page = 1
+        if page is not None:  # the rows before that page are merged from the start, then dropped
+            tour_offset = bot_offset = 0
 
         queryset = Tour.objects.exclude(status=Tour.TourStatus.DRAFT)
         visits = bot_history.bot_visits()
@@ -153,19 +161,28 @@ class TourHistoryView(APIView):
                 queryset = queryset.filter(organization__circonscription=circonscription)
                 lists = Organization.objects.filter(circonscription=circonscription).values("voter_list_id")
                 visits = visits.filter(address__voter_list_id__in=lists)
+        wanted = TOUR_HISTORY_PAGE * (page or 1)  # rows to merge
         first_city = TourStop.objects.filter(tour=OuterRef("pk")).order_by("position").values("address__city")[:1]
+        # The election its doors were knocked for (none knocked: none).
+        election = Visit.objects.filter(tour=OuterRef("pk"), election__isnull=False).order_by("id").values("election__name")[:1]
         counts = {r.value: Count("stops", filter=Q(stops__result=r.value)) for r in VisitResult}
         tours = [
             tour_history_row(tour)
             for tour in queryset.select_related("user", "organization", "area")
-            .annotate(n_stops=Count("stops"), city=Subquery(first_city), **{f"n_{k}": v for k, v in counts.items()})
-            .order_by("-started_at", "-created_at")[tour_offset : tour_offset + TOUR_HISTORY_PAGE + 1]
+            .annotate(
+                n_stops=Count("stops"),
+                city=Subquery(first_city),
+                election_name=Subquery(election),
+                **{f"n_{k}": v for k, v in counts.items()},
+            )
+            .order_by("-started_at", "-created_at")[tour_offset : tour_offset + wanted + 1]
         ]
-        outings = bot_history.outings(visits)[bot_offset : bot_offset + TOUR_HISTORY_PAGE + 1]
+        all_outings = bot_history.outings(visits)
+        outings = all_outings[bot_offset : bot_offset + wanted + 1]
 
         # Merge both lists, newest first.
         rows, i, j = [], 0, 0
-        while len(rows) < TOUR_HISTORY_PAGE and (i < len(tours) or j < len(outings)):
+        while len(rows) < wanted and (i < len(tours) or j < len(outings)):
             if j >= len(outings) or (i < len(tours) and tours[i]["started_at"] >= outings[j]["started_at"]):
                 rows.append(tours[i])
                 i += 1
@@ -173,6 +190,16 @@ class TourHistoryView(APIView):
                 rows.append(outings[j])
                 j += 1
         has_more = i < len(tours) or j < len(outings)
+        if page is not None:
+            total = queryset.count() + len(all_outings)
+            return Response(
+                {
+                    "tours": rows[(page - 1) * TOUR_HISTORY_PAGE :],
+                    "next_offset": None,
+                    "page": page,
+                    "pages": max(1, -(-total // TOUR_HISTORY_PAGE)),
+                }
+            )
         next_offset = f"{tour_offset + i},{bot_offset + j}" if has_more else None
         return Response({"tours": rows, "next_offset": next_offset})
 
@@ -659,12 +686,20 @@ class LeaderboardView(CanvasserView):
         if scope == "organizations":
             from accounts.models import Organization
 
-            # Doors knocked on the addresses each organization works on (its list, around its city).
+            # A door counts for the organization of the militant who knocked it, wherever it is (a temporary access
+            # in another GA's city included). Doors of nobody's member (old bot, account gone): the GA of the place.
             orgs = list(Organization.objects.all())
+            visits = Visit.objects.filter(election=election)
+            by_member = dict(
+                visits.filter(user__organization__isnull=False)
+                .values_list("user__organization_id")
+                .annotate(n=Count("id"))
+                .order_by()
+            )
+            orphans = visits.filter(Q(user__isnull=True) | Q(user__organization__isnull=True))
             for o in orgs:
-                o.doors = Visit.objects.filter(
-                    address_id__in=organization_addresses(o, Address.all_objects.all()).values("id"),
-                    election=election,
+                o.doors = by_member.get(o.id, 0) + orphans.filter(
+                    address_id__in=organization_addresses(o, Address.all_objects.all()).values("id")
                 ).count()
             orgs.sort(key=lambda o: (-o.doors, o.name))
             members = dict(

@@ -8,6 +8,7 @@ import { Alert, Button, EmptyState, inputClass, Loading, SectionTitle, Sheet, Sp
 import { useAuth } from "../context/AuthContext";
 import { period } from "../lib/format";
 import { ZonesOnMap } from "./SiteUsers";
+import { initialsOfName } from "../lib/initials";
 
 /** The member who received a temporary access from a site admin shares it: same zone, same days. */
 export default function AccessShare() {
@@ -54,7 +55,11 @@ export default function AccessShare() {
   };
 
   return (
-    <Sheet title="Partager mon accès" subtitle={access ? `${access.place} · ${access.radius_km} km, ${period(access)}` : undefined} locate={false}>
+    <Sheet
+      title="Partager mon accès"
+      subtitle={access ? `${access.place} · ${access.radius_km} km, ${period(access)}` : undefined}
+      locate={false}
+    >
       {access && <ZonesOnMap zones={[access]} />}
       {error && <Alert>{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
@@ -89,7 +94,7 @@ export default function AccessShare() {
               {access.shares.map((share) => (
                 <div key={share.id} className="flex items-center gap-3 px-1 py-2.5">
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
-                    {share.name.trim().charAt(0).toUpperCase()}
+                    {initialsOfName(share.name)}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold tracking-tight">{share.name}</p>
@@ -101,7 +106,9 @@ export default function AccessShare() {
                     className="flex size-9 shrink-0 items-center justify-center rounded-xl text-zinc-400 hover:bg-zinc-100 hover:text-red-600"
                     disabled={busy !== null}
                     onClick={() =>
-                      run(`remove-${share.id}`, () => api<TemporaryAccess>(`/auth/me/accesses/${id}/shares/${share.id}/`, { method: "DELETE" }))
+                      run(`remove-${share.id}`, () =>
+                        api<TemporaryAccess>(`/auth/me/accesses/${id}/shares/${share.id}/`, { method: "DELETE" }),
+                      )
                     }
                   >
                     {busy === `remove-${share.id}` ? <Spinner className="size-4" /> : <Trash2 className="size-4" />}

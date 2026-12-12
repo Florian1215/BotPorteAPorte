@@ -45,7 +45,8 @@ export default function Home() {
   const { members: pending } = usePendingMembers();
   // Zones with addresses to visit (theirs and those of their temporary accesses): same request as the prepared tour.
   const { data: zones } = useApi<unknown[]>("/areas/");
-  const hasZones = Boolean(zones && zones.length > 0);
+  // Both buttons from the start; « Tournée préparée » goes only once the zones are known to be none (no jump).
+  const hasZones = zones === undefined || zones.length > 0;
 
   useEffect(() => {
     api<Tour | null>("/tours/current/")

@@ -1,31 +1,62 @@
-import { ArrowLeft, Check, Mail, MailCheck, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, LogOut, Mail, MailCheck, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { api, errorMessage } from "../api/client";
 import type { LoginRequestResponse, User } from "../api/types";
-import { Alert, Button, Card, Field, inputClass, SectionTitle, Segmented, Sheet } from "../components/ui";
+import { Alert, Button, Field, inputClass, SectionTitle, Segmented, Sheet } from "../components/ui";
+import { Modal } from "../components/Modal";
+import { OrgLogo } from "../components/organization";
 import { useAuth } from "../context/AuthContext";
-import { NAVIGATION_APPS, ROLE_LABEL, ROUTE_DISPLAYS } from "../lib/constants";
+import { RoleBadge } from "./Members";
+import { NAVIGATION_APPS, ROUTE_DISPLAYS } from "../lib/constants";
 
 /** The user's own settings: preferences, and email (changed only once the new address is confirmed). */
 export default function Account() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   if (!user) return null;
   const fullName = [user.first_name, user.last_name].filter(Boolean).join(" ");
 
   return (
-    <Sheet title="Mon compte" subtitle={`${ROLE_LABEL[user.role]}${user.organization ? ` · ${user.organization.name}` : ""}`} locate={false}>
+    <Sheet
+      title="Mon compte"
+      locate={false}
+      action={
+        <Button variant="ghost" size="sm" icon={LogOut} onClick={() => logout().then(() => navigate("/login"))}>
+          Déconnexion
+        </Button>
+      }
+    >
       {/* Name (read only: set at sign-up). */}
-      {fullName && <p className="truncate text-center text-3xl font-semibold tracking-tight">{fullName}</p>}
-      <SectionTitle>Navigation</SectionTitle>
-      <PreferenceChoice field="navigation_app" options={NAVIGATION_APPS} />
-
-      <SectionTitle>Tracé des tournées</SectionTitle>
-      <PreferenceChoice field="route_display" options={ROUTE_DISPLAYS} />
-
-      <SectionTitle>Adresse email</SectionTitle>
-      <EmailChange current={user.email} />
+      {/* Who I am: the name, since when, then my organization and role; room around it. */}
+      <div className="space-y-1 py-4 text-center">
+        {fullName && <p className="truncate text-3xl font-semibold tracking-tight">{fullName}</p>}
+        <p className="text-sm text-zinc-500">
+          Membre depuis le {new Date(user.member_since).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}
+        </p>
+      </div>
+      {/* My organization (logo, name) and, on the right, my role as on the Members page. */}
+      <div className="flex items-center gap-3">
+        <OrgLogo organization={user.organization ?? null} className="size-9 text-sm" />
+        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{user.organization?.name ?? "Aucune organisation"}</span>
+        <RoleBadge role={user.role} />
+      </div>
+      {/* The sections, more room between them; each title close to its content. */}
+      <div className="space-y-6 pt-4">
+        <section className="space-y-2">
+          <SectionTitle>Navigation</SectionTitle>
+          <PreferenceChoice field="navigation_app" options={NAVIGATION_APPS} />
+        </section>
+        <section className="space-y-2">
+          <SectionTitle>Tracé des tournées</SectionTitle>
+          <PreferenceChoice field="route_display" options={ROUTE_DISPLAYS} />
+        </section>
+        <section className="space-y-2 pt-2">
+          <SectionTitle>Adresse email</SectionTitle>
+          <EmailChange current={user.email} />
+        </section>
+      </div>
 
       <div className="pt-4">
         <DeleteAccount />
@@ -128,12 +159,12 @@ function EmailChange({ current }: { current: string }) {
 
   if (sentTo)
     return (
-      <Card className="space-y-3 p-3.5">
+      <div className="space-y-3">
         <div className="flex gap-2.5 text-sm text-zinc-700">
           <MailCheck className="mt-0.5 size-5 shrink-0 text-sky-600" />
           <p>
-            Code envoyé à <strong className="font-semibold text-zinc-900">{sentTo.email}</strong>. Entre-le ici, ou clique sur le lien
-            de l'email. Valable {sentTo.minutes} minutes.
+            Code envoyé à <strong className="font-semibold text-zinc-900">{sentTo.email}</strong>. Entre-le ici, ou clique sur le lien de
+            l'email. Valable {sentTo.minutes} minutes.
           </p>
         </div>
         {error && <Alert>{error}</Alert>}
@@ -161,12 +192,12 @@ function EmailChange({ current }: { current: string }) {
         <Button variant="ghost" size="sm" className="w-full" onClick={reset}>
           Annuler le changement
         </Button>
-      </Card>
+      </div>
     );
 
   if (editing)
     return (
-      <Card className="p-3.5">
+      <div>
         <form onSubmit={send} className="space-y-3">
           {error && <Alert>{error}</Alert>}
           <Field label="Nouvelle adresse email" hint="Elle ne sera utilisée qu'après confirmation avec le code reçu dessus.">
@@ -190,19 +221,20 @@ function EmailChange({ current }: { current: string }) {
             </Button>
           </div>
         </form>
-      </Card>
+      </div>
     );
 
   return (
     <div className="space-y-3">
       {done && <Alert kind="success">Adresse confirmée : tu te connecteras désormais avec {done}.</Alert>}
-      <Card className="flex items-center gap-3 p-3.5">
+      {/* Just the address and « Modifier », no box. */}
+      <div className="flex items-center gap-3">
         <Mail className="size-5 shrink-0 text-zinc-400" />
         <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{current}</span>
         <Button variant="secondary" size="sm" icon={Pencil} onClick={() => (setEditing(true), setDone(null))}>
           Modifier
         </Button>
-      </Card>
+      </div>
     </div>
   );
 }
@@ -228,8 +260,8 @@ function DeleteAccount() {
     }
   };
 
-  if (!confirm)
-    return (
+  return (
+    <>
       <button
         type="button"
         onClick={() => setConfirm(true)}
@@ -237,26 +269,25 @@ function DeleteAccount() {
       >
         <Trash2 className="size-4" /> Supprimer mon compte
       </button>
-    );
-
-  return (
-    <div className="space-y-3 rounded-2xl bg-red-50 p-3.5 ring-1 ring-red-200/70">
-      <p className="flex items-center gap-2 font-semibold text-red-900">
-        <Trash2 className="size-[18px] text-red-600" /> Supprimer mon compte ?
-      </p>
-      <p className="text-sm leading-relaxed text-red-900/80">
-        Ton nom, ton prénom et ton adresse email seront effacés et tu ne pourras plus te connecter. Les tournées et les portes que
-        tu as frappées restent dans les statistiques de l'organisation, sans ton nom. Cette action est définitive.
-      </p>
-      {error && <Alert>{error}</Alert>}
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" size="sm" onClick={() => setConfirm(false)} disabled={busy}>
-          Annuler
-        </Button>
-        <Button variant="destructive" size="sm" icon={Trash2} loading={busy} onClick={remove}>
-          Supprimer
-        </Button>
-      </div>
-    </div>
+      {/* The confirmation in a pop-up, not in the panel. */}
+      {confirm && (
+        <Modal title="Supprimer mon compte ?" divider={false} centered narrow onClose={() => !busy && setConfirm(false)}>
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-zinc-600">
+              Les portes que tu as frappées restent dans les statistiques, sans ton nom. Attention, cette action est définitive.
+            </p>
+            {error && <Alert>{error}</Alert>}
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="secondary" onClick={() => setConfirm(false)} disabled={busy}>
+                Annuler
+              </Button>
+              <Button variant="destructive" icon={Trash2} loading={busy} onClick={remove}>
+                Supprimer
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }

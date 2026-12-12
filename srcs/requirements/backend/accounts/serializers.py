@@ -144,7 +144,9 @@ class VoterListSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "imported_at", "imported_filename"]
 
     def get_organizations(self, voter_list) -> list[dict]:
-        return [{"code": o.code, "name": o.name, "city": o.city} for o in voter_list.organizations.all()]
+        return [
+            {"code": o.code, "name": o.name, "city": o.city, "logo_url": o.logo_url} for o in voter_list.organizations.all()
+        ]
 
     def validate_list_date(self, value):
         return value.replace(day=1) if value else value  # month and year only
@@ -256,6 +258,8 @@ class MeSerializer(serializers.ModelSerializer):
     temporary_accesses = serializers.SerializerMethodField()
     # The current organization has an imported voter list (LEC): otherwise a warning on the home page.
     has_voter_list = serializers.SerializerMethodField()
+    # Member since: the account's creation, or their first door with the old Telegram bot when earlier.
+    member_since = serializers.SerializerMethodField()
     # Site admins: the constituency of the admin lists.
 
     class Meta:
@@ -268,6 +272,7 @@ class MeSerializer(serializers.ModelSerializer):
             "is_approved",
             "suspended_at",
             "is_staff",
+            "member_since",
             "role",
             "can_canvass",
             "can_validate",
@@ -284,6 +289,10 @@ class MeSerializer(serializers.ModelSerializer):
             "has_voter_list",
         ]
         read_only_fields = ["confidentiality_accepted_at", "access_until"]
+
+    def get_member_since(self, user):
+        first_visit = user.visits.order_by("created_at").values_list("created_at", flat=True).first()
+        return min(filter(None, [user.date_joined, first_visit]))
 
     def get_has_voter_list(self, user) -> bool:
         organization = user.organization

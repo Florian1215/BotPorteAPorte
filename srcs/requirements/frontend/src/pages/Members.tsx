@@ -31,6 +31,7 @@ import { Alert, Button, DateInput, EmptyState, inputClass, Loading, SectionTitle
 import { useAuth } from "../context/AuthContext";
 import { notifyPendingChanged } from "../hooks/usePendingCount";
 import { ROLE_LABEL, ROLES } from "../lib/constants";
+import { initialsOf } from "../lib/initials";
 import { accessEnd, todayIso } from "../lib/format";
 
 const RANK: Record<Role, number> = { militant: 0, experienced: 1, manager: 2, circo_admin: 3, admin: 4 };
@@ -165,8 +166,6 @@ export default function Members() {
                 // Not a responsable: the roles are shown, not changeable (no menu).
                 myRole={canManage ? myRole : "militant"}
                 onChange={(changed) => updated({ ...m, ...changed })}
-                // The user page (temporary accesses) is the site admins'.
-                to={user?.is_administrator ? `/users/${m.id}` : undefined}
               />
             ))}
           </div>
@@ -188,7 +187,7 @@ function displayName(m: Member) {
 }
 
 function Avatar({ member }: { member: Member }) {
-  const letter = (member.first_name || member.email).trim().charAt(0).toUpperCase();
+  const letter = initialsOf(member, member.email);
   return (
     <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-sm font-semibold text-zinc-600">
       {letter}
@@ -259,14 +258,12 @@ export function UserRow({
   isMe,
   myRole,
   onChange,
-  to,
   showOrganization = false,
 }: {
   member: UserRowData;
   isMe: boolean;
   myRole: Role;
   onChange: (m: Member) => void;
-  to?: string;
   showOrganization?: boolean;
 }) {
   const suspended = !member.is_approved && member.suspended_at !== null;
@@ -274,32 +271,30 @@ export function UserRow({
   const expired = member.access_until !== null && new Date(member.access_until) <= new Date();
   const neverLoggedIn = !suspended && !member.access_until && !pending && !member.last_login;
   const n = member.n_accesses ?? 0;
+  // Just the icon and the count, left of the role, same height (the details are in the admin's users tab).
   const accesses = n > 0 && (
-    <span className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 px-1.5 py-px text-xs font-semibold text-sky-700">
-      <MapPinned className="size-3" /> {n} accès temporaire{n > 1 ? "s" : ""}
+    <span
+      title={`${n} accès temporaire${n > 1 ? "s" : ""}`}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-50 py-1 pr-2 pl-1.5 text-xs font-semibold text-sky-700 tabular-nums"
+    >
+      <MapPinned className="size-3.5" /> {n}
     </span>
   );
 
   return (
-    <div className={`relative flex items-center gap-3 px-3 py-3 ${to ? "hover:bg-zinc-50 has-[>a:active]:bg-zinc-100" : ""}`}>
-      {/* The link covers the whole row; the role menu (positioned, after it) stays on top of it. */}
-      {to && <Link to={to} aria-label={displayName(member)} className="absolute inset-0" />}
+    <div className="relative flex items-center gap-3 px-3 py-3">
       <div className={suspended || expired ? "opacity-40 grayscale" : ""}>
         <Avatar member={member} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
-              {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
-            </p>
-            {neverLoggedIn && <NeverLoggedIn />}
-          </div>
-          <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className={`truncate font-semibold tracking-tight ${suspended ? "text-zinc-400" : ""}`}>
+            {displayName(member)} {isMe && <span className="text-sm font-normal text-zinc-500">(toi)</span>}
+          </p>
+          {neverLoggedIn && <NeverLoggedIn />}
         </div>
         <div className="flex items-center justify-between gap-2">
           <StatusLine member={member} />
-          {!showOrganization && accesses}
         </div>
         {showOrganization && (
           <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-zinc-600">
@@ -317,10 +312,12 @@ export function UserRow({
                 <span className="text-zinc-400">Aucune organisation</span>
               )}
             </p>
-            {accesses}
           </div>
         )}
       </div>
+      {/* On the right, centred on the row: the temporary accesses (count), then the role. */}
+      {accesses}
+      <RoleMenu member={member} isMe={isMe} myRole={myRole} onChange={onChange} />
     </div>
   );
 }
@@ -603,7 +600,10 @@ export function AddMember({
     setError(null);
     try {
       onAdded(
-        await api<Member>("/manage/members/", { method: "POST", body: { email, organization, role: oneDay ? "militant" : role, access_day: oneDay ? day : null } }),
+        await api<Member>("/manage/members/", {
+          method: "POST",
+          body: { email, organization, role: oneDay ? "militant" : role, access_day: oneDay ? day : null },
+        }),
       );
     } catch (err) {
       setError(errorMessage(err));
@@ -613,7 +613,10 @@ export function AddMember({
 
   return (
     // In the admin pop-up (no fixed GA): no box of its own, the pop-up is the box.
-    <form onSubmit={submit} className={fixedOrganization === null ? "space-y-3" : "space-y-3 rounded-2xl bg-zinc-50 p-3.5 ring-1 ring-zinc-950/5"}>
+    <form
+      onSubmit={submit}
+      className={fixedOrganization === null ? "space-y-3" : "space-y-3 rounded-2xl bg-zinc-50 p-3.5 ring-1 ring-zinc-950/5"}
+    >
       {error && <Alert>{error}</Alert>}
       <div className="relative">
         <Mail className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-zinc-400" />

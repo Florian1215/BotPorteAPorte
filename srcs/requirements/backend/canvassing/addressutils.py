@@ -155,7 +155,11 @@ def split_postcode_city(postcode_city: str) -> tuple[str, str]:
     postcode_city = postcode_city.strip()
     m = re.match(r'(\D*\d+)(\D+)', postcode_city)
     if m is None:
-        return None, None
+        # The city first, then the postcode: "BERLIN 10827".
+        reversed_order = re.fullmatch(r'(\D*?[^\W\d_][^\d]*?)[\s,]+(\d+)', postcode_city)
+        if reversed_order is None:
+            return None, None
+        return reversed_order.group(2), reversed_order.group(1).strip(" ,")
     zip_str = m.group(1).strip()
     city = m.group(2).strip()
 

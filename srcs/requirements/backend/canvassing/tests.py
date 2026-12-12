@@ -257,6 +257,12 @@ class LecImportTests(TestCase):
         self.assertTrue(first.key.startswith("lec:"))
         self.assertNotIn("1990", first.key)  # date of birth only hashed
 
+    def test_city_before_the_postcode(self, _):
+        people = [["DUPONT", "", "Camille", "01/02/1990", "Torstraße 12", "BERLIN 10827"], ["DURAND", "", "Sacha", "03/04/1985", "Am Markt 1", "HALLE 06112"]]
+        entries, report = address_import.read_file(lec_file(people), "liste.xls", "DE")
+        self.assertEqual(report.invalid, 0)
+        self.assertEqual([(e.zip_code, e.city.lower()) for e in entries], [("10827", "berlin"), ("06112", "halle")])
+
     def test_wrong_file(self, _):
         buffer = io.BytesIO()
         pd.DataFrame([["a", "b"], ["1", "2"]]).to_excel(buffer, header=False, index=False)
@@ -280,11 +286,38 @@ class LecImportTests(TestCase):
         self.assertEqual(martin.zip_code, "10435")
         self.assertIsNotNone(Address.all_objects.get(name="DURAND").disabled_at)
 
+    def test_preview_places_the_people_already_located(self, geocode):
+        """Dry run: the people known (and not moved) or at an address located before are on the map; others not."""
+        address_import.run_import(self.voter_list, lec_file(PEOPLE[:1]), "liste.xls")
+        newcomer = ["NOUVEAU", "", "Lou", "01/01/2000", "Unbekanntestr 3", "10117 Berlin"]
+        preview = address_import.preview_with_points(self.voter_list, lec_file([PEOPLE[0], PEOPLE[1], newcomer]), "liste.xls")
+        # Camille (known), Sacha (new, but not located yet) and Lou (new, never located): only Camille.
+        self.assertEqual((preview["new"], preview["existing"], preview["n_located"]), (2, 1, 1))
+        self.assertEqual(len(preview["points"]), 1)
+
     def test_not_geocoded_people_are_left_out(self, geocode):
         geocode.side_effect = lambda addresses, *a, **k: {k: GeocodeCache(query=k, found=False) for k in addresses}
         report = address_import.run_import(self.voter_list, lec_file(PEOPLE[:1]), "liste.xls")
         self.assertEqual((report.new, report.not_geocoded), (0, 1))
         self.assertFalse(Address.objects.filter(voter_list=self.voter_list).exists())
+
+    def test_the_same_list_again_has_no_newcomer(self, geocode):
+        """People the map never found are not stored: importing the same list again, they are not "new"."""
+
+        def half_found(addresses, *a, **k):
+            rows = {}
+            for key in addresses:
+                found = "tor" in key.lower()
+                rows[key], _ = GeocodeCache.objects.get_or_create(query=key, defaults=dict(found=found, lat=52.5 if found else None, lon=13.4 if found else None))
+            return rows
+
+        geocode.side_effect = half_found
+        first = address_import.run_import(self.voter_list, lec_file(PEOPLE[:2]), "liste.xls")
+        self.assertEqual((first.new, first.not_geocoded), (1, 1))
+        again = address_import.preview(self.voter_list, lec_file(PEOPLE[:2]), "liste.xls")
+        self.assertEqual((again.new, again.existing, again.unlocated, again.to_geocode), (0, 1, 1, 0))
+        report = address_import.run_import(self.voter_list, lec_file(PEOPLE[:2]), "liste.xls")
+        self.assertEqual((report.new, report.existing), (0, 1))
 
 
 class DistrictInfoTests(TestCase):
@@ -517,7 +550,15 @@ class ElectionTelegramTests(TestCase):
         client.force_authenticate(admin)
         page = client.get("/api/tours/history/", {"scope": "all"}).json()
         self.assertEqual([t["kind"] for t in page["tours"]], ["bot", "bot"])
+        self.assertEqual({t["election"] for t in page["tours"]}, {"Élection consulaire 2026"})  # the history's separators
         self.assertIsNone(page["next_offset"])
+
+        # Page numbers (admin tab): 30 rows a page.
+        from canvassing import views
+
+        with mock.patch.object(views, "TOUR_HISTORY_PAGE", 1):
+            second = client.get("/api/tours/history/", {"scope": "all", "page": 2}).json()
+        self.assertEqual((second["page"], second["pages"], [t["doors"] for t in second["tours"]]), (2, 2, [3]))
 
     def test_telegram_id_set_in_admin_gives_the_visits(self):
         from django.test import Client
@@ -1153,6 +1194,31 @@ class LeaderboardElectionTests(TestCase):
 
         orgs = client.get("/api/stats/leaderboard/", {"scope": "organizations"}).json()
         self.assertEqual(next(r["doors"] for r in orgs["rows"] if r["id"] == organization.id), 1)
+
+    def test_a_door_counts_for_the_organization_of_who_knocked_it(self):
+        """A Berlin militant with a temporary access in Vienna: their doors there count for Berlin, not Vienna."""
+        from django.contrib.gis.geos import Point
+        from django.test import Client
+
+        from accounts.models import User
+
+        Election.objects.update(is_current=False)
+        current = Election.objects.create(name="En cours", is_current=True)
+        vienna_list = VoterList.objects.create(name="LEC Vienne")
+        berlin = Organization.objects.create(code="ber", name="Berlin", voter_list=VoterList.objects.create(name="LEC Berlin"))
+        vienna = Organization.objects.create(code="vie", name="Vienne", voter_list=vienna_list)
+        militant = User.objects.create_user(email="m@demo.test", organization=berlin, is_approved=True)
+        door = Address.objects.create(
+            voter_list=vienna_list, name="X", address="Ring 1", zip_code="1010", city="Wien", location=Point(16.37, 48.2)
+        )
+        Visit.objects.create(address=door, user=militant, result="failure", election=current)
+        Visit.objects.create(address=door, user=None, result="failure", election=current)  # old bot: the place's GA
+
+        client = Client()
+        client.force_login(militant)
+        rows = client.get("/api/stats/leaderboard/", {"scope": "organizations"}).json()["rows"]
+        doors = {r["id"]: r["doors"] for r in rows}
+        self.assertEqual((doors[berlin.id], doors[vienna.id]), (1, 1))
 
 
 
